@@ -1,0 +1,10 @@
+{
+ "name":"田山",
+ "art_style":"轻 Q 版，约 3.5 头身，透明背景静态立绘",
+ "reference":"https://yanisuu.com/assets/img/character/chara2/stand.webp?ver=1.44",
+ "image":"tayama-v2.png",
+ "eyes":"红瞳，略微侧视",
+ "face":"头微侧，嘴角轻扬",
+ "hair":"酒红色厚齐刘海，两侧长发束垂至锁骨，脑后低束短马尾",
+ "outfit":{"garments":["深蓝黑短皮夹克","白色圆领连衣裙","烟棕色连裤袜"],"footwear":"白色短靴","accessories":["金色方扣黑颈圈","金色方扣黑腰带","金色耳饰"],"notes":"右手夹烟，左手插袋。"}
+}

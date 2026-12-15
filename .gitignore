@@ -1,0 +1,15 @@
+*.exe
+*.pdb
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+Thumbs.db
+/design/check*.png
+
+# Retired local prototypes
+/build.ps1
+/Pet.xaml
+/design/profile.json
+/design/tayama-v1.png
