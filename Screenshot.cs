@@ -297,6 +297,10 @@ sealed class CaptureWindow : Window {
     readonly string instructions;
     readonly SolidColorBrush shade = new SolidColorBrush(Color.FromArgb(145,10,17,30));
     readonly List<FrameworkElement> handles = new List<FrameworkElement>();
+    readonly Annotations marks = new Annotations();
+    readonly Dictionary<Annotations.Tool, Button> tools = new Dictionary<Annotations.Tool, Button>();
+    readonly Button undo;
+    Annotations.Tool tool;
     Point start;
     Rect original;
     // -1 starts a selection, 4 moves it, other values index the 3 by 3 handle grid.
@@ -316,7 +320,14 @@ sealed class CaptureWindow : Window {
         canvas.Cursor = Cursors.Cross;
         canvas.Background = new ImageBrush(image) { Stretch = Stretch.Fill };
         var outer = new RectangleGeometry();
-        SizeChanged += delegate { outer.Rect = new Rect(RenderSize); };
+        SizeChanged += delegate {
+            outer.Rect = new Rect(RenderSize);
+            marks.Width = ActualWidth;
+            marks.Height = ActualHeight;
+        };
+        marks.Clip = hole;
+        marks.IsHitTestVisible = false;
+        canvas.Children.Add(marks);
         canvas.Children.Add(new System.Windows.Shapes.Path {
             Data = new CombinedGeometry(GeometryCombineMode.Exclude, outer, hole),
             Fill = shade, IsHitTestVisible = false
@@ -342,6 +353,12 @@ sealed class CaptureWindow : Window {
         AddButton(side, Theme.Shade, "切换遮罩深浅", () => shade.Color =
             Color.FromArgb((byte)(shade.Color.A == 145 ? 72 : 145),10,17,30));
         AddButton(side, Theme.Reset, "重新框选", Reset);
+        AddTool(Annotations.Tool.Box, Theme.Box, "矩形框");
+        AddTool(Annotations.Tool.Pen, Theme.Pencil, "画笔");
+        AddLineTool();
+        AddTool(Annotations.Tool.Number, Theme.Number, "顺序标签");
+        undo = AddButton(bar, Theme.Undo, "撤销标注  Ctrl+Z", Undo);
+        bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
         AddButton(bar, Theme.Pin, "贴图  " + pinKey, () => Finish(true));
         AddButton(bar, Theme.Save, "保存为 PNG", Save);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
@@ -353,30 +370,57 @@ sealed class CaptureWindow : Window {
             start = e.GetPosition(canvas);
             original = hole.Rect;
             drag = Hit(start);
+            if (tool != Annotations.Tool.None && original.Contains(start)) {
+                if (canvas.CaptureMouse()) marks.Begin(tool, start);
+                return;
+            }
+            if (drag < 0) {
+                if (tool != Annotations.Tool.None) { Choose(Annotations.Tool.None); return; }
+                Reset();
+            }
             if (drag == 4 && e.ClickCount == 2) { Finish(false); return; }
             canvas.CaptureMouse();
             SelectTo(start);
         };
         canvas.MouseMove += (s,e) => {
             var pos = e.GetPosition(canvas);
-            if (canvas.IsMouseCaptured) SelectTo(pos);
+            if (marks.Drawing) marks.Update(pos, Keyboard.Modifiers == ModifierKeys.Shift);
+            else if (canvas.IsMouseCaptured) SelectTo(pos);
+            else if (tool != Annotations.Tool.None && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.Cross;
             else canvas.Cursor = CursorFor(Hit(pos));
         };
         canvas.MouseLeftButtonUp += (s,e) => {
             if (!canvas.IsMouseCaptured) return;
+            if (marks.Drawing) {
+                marks.Update(e.GetPosition(canvas), Keyboard.Modifiers == ModifierKeys.Shift);
+                marks.End();
+                canvas.ReleaseMouseCapture();
+                RefreshUndo();
+                return;
+            }
             SelectTo(e.GetPosition(canvas));
             canvas.ReleaseMouseCapture();
             if (hole.Rect.Width < 1 || hole.Rect.Height < 1) Reset();
             else ShowSelection(hole.Rect, true);
         };
-        MouseRightButtonDown += delegate { Close(); };
+        canvas.LostMouseCapture += delegate {
+            if (marks.Drawing) { marks.End(); RefreshUndo(); }
+        };
+        MouseRightButtonDown += delegate {
+            if (tool == Annotations.Tool.None) Close();
+            else Choose(Annotations.Tool.None);
+        };
         PreviewKeyDown += (s,e) => {
             if (e.Key == Key.Escape) Close();
             else if (e.Key == Key.Enter) Finish(false);
+            else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) Undo();
         };
     }
 
     void Reset() {
+        marks.Clear();
+        Choose(Annotations.Tool.None);
+        RefreshUndo();
         hole.Rect = Rect.Empty;
         toolbar.Visibility = side.Visibility = Visibility.Collapsed;
         foreach (var handle in handles) handle.Visibility = Visibility.Collapsed;
@@ -385,7 +429,70 @@ sealed class CaptureWindow : Window {
         Position(badge, pos.X + 12, pos.Y + 18);
     }
 
-    void AddButton(StackPanel panel, string icon, string tip, Action action) {
+    void AddTool(Annotations.Tool mode, string icon, string tip) {
+        tools[mode] = AddButton(bar, icon, tip + "（再次点击退出）", () =>
+            Choose(tool == mode ? Annotations.Tool.None : mode));
+    }
+
+    void AddLineTool() {
+        AddTool(Annotations.Tool.Line, Theme.Line, "直线 · 按住 Shift 锁定方向");
+        var main = tools[Annotations.Tool.Line];
+        var menu = new ContextMenu();
+        var names = new[] { "无箭头", "终点箭头", "起点箭头", "双向箭头" };
+        var icons = new[] { Theme.Line, Theme.Line + Theme.ArrowEnd, Theme.Line + Theme.ArrowStart,
+            Theme.Line + Theme.ArrowStart + Theme.ArrowEnd, "M3,19 L19,3 M9,5 L20,2 17,13 Z M13,6 L16,9" };
+        Action<Annotations.Arrow> select = style => {
+            marks.Arrows = style;
+            main.Content = Theme.Icon(icons[(int)style], 19);
+            main.ToolTip = names[(int)style] + " · 按住 Shift 锁定方向";
+            Choose(Annotations.Tool.Line);
+        };
+        for (int i = 0; i < names.Length; i++) {
+            var style = (Annotations.Arrow)i;
+            var item = new MenuItem { Header = names[i] };
+            item.Click += delegate { select(style); };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var filled = new MenuItem { Header = "实心箭头" };
+        filled.Click += delegate {
+            marks.Filled = !marks.Filled;
+            select(marks.Arrows == Annotations.Arrow.None ? Annotations.Arrow.End : marks.Arrows);
+        };
+        menu.Items.Add(filled);
+        Theme.Menu(menu, icons);
+        menu.PlacementTarget = main;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        var dropdown = AddButton(bar, Theme.Chevron, "箭头样式", () => {
+            for (int i = 0; i < names.Length; i++)
+                ((MenuItem)menu.Items[i]).InputGestureText = (int)marks.Arrows == i ? "✓" : "";
+            filled.InputGestureText = marks.Filled ? "✓" : "";
+            menu.IsOpen = true;
+        });
+        dropdown.Width = 20;
+        dropdown.Content = Theme.Icon(Theme.Chevron, 14);
+    }
+
+    void Choose(Annotations.Tool mode) {
+        tool = mode;
+        foreach (var pair in tools) {
+            pair.Value.Background = pair.Key == mode ? Theme.Blue : Brushes.Transparent;
+            pair.Value.Foreground = pair.Key == mode ? Brushes.White : Theme.Dark;
+        }
+    }
+
+    void RefreshUndo() {
+        undo.IsEnabled = marks.Count > 0;
+        undo.Opacity = undo.IsEnabled ? 1 : .3;
+    }
+
+    void Undo() {
+        if (marks.Drawing) return;
+        marks.Undo();
+        RefreshUndo();
+    }
+
+    Button AddButton(StackPanel panel, string icon, string tip, Action action) {
         bool round = panel == side;
         var button = new Button { Content = Theme.Icon(icon, 19), Style = Theme.Style("Action"),
             Width = 34, Height = 34, Margin = round ? new Thickness(0,0,0,5) : new Thickness(1,0,1,0),
@@ -394,7 +501,9 @@ sealed class CaptureWindow : Window {
         System.Windows.Automation.AutomationProperties.SetName(button, tip);
         ToolTipService.SetInitialShowDelay(button, 250);
         button.Click += delegate { action(); };
+        button.Focusable = false;
         panel.Children.Add(button);
+        return button;
     }
 
     int Hit(Point pos) {
@@ -486,7 +595,7 @@ sealed class CaptureWindow : Window {
         if (dialog.ShowDialog(this) != true) return;
         try {
             var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(new CroppedBitmap(screen, Pixels(hole.Rect, RenderSize, screen))));
+            encoder.Frames.Add(BitmapFrame.Create(marks.Export(screen, Pixels(hole.Rect, RenderSize, screen))));
             using (var stream = dialog.OpenFile()) encoder.Save(stream);
             Close();
         } catch (Exception ex) { MessageBox.Show(this, ex.Message, "保存失败"); }
@@ -504,14 +613,145 @@ sealed class CaptureWindow : Window {
         var bounds = Pixels(hole.Rect, RenderSize, screen);
         if (bounds.Width < 1 || bounds.Height < 1) return;
         var origin = PointToScreen(new Point());
-        // Detach the selection so a small pin does not retain the entire desktop.
-        var crop = new WriteableBitmap(new CroppedBitmap(screen, bounds));
-        crop.Freeze();
+        var crop = marks.Export(screen, bounds);
         Close();
         if (asPin) pin(crop, (int)origin.X + bounds.X, (int)origin.Y + bounds.Y);
         else {
             try { Clipboard.SetImage(crop); }
             catch (ExternalException ex) { MessageBox.Show(ex.Message, "复制截图失败"); }
         }
+    }
+}
+
+// Keep annotations in screen coordinates so resizing the crop never stretches a stroke.
+sealed class Annotations : FrameworkElement {
+    public enum Tool { None, Box, Pen, Number, Line }
+    [Flags] public enum Arrow { None = 0, End = 1, Start = 2, Both = Start | End }
+    public Arrow Arrows { get; set; }
+    public bool Filled { get; set; }
+    GeometryDrawing straight;
+    readonly DrawingGroup drawings = new DrawingGroup();
+    readonly Stack<Tool> history = new Stack<Tool>();
+    readonly Brush red = new SolidColorBrush(Color.FromRgb(235,49,62));
+    Point anchor;
+    RectangleGeometry box;
+    PolyLineSegment line;
+    int number;
+    public bool Drawing { get; private set; }
+    public int Count { get { return history.Count; } }
+
+    protected override void OnRender(DrawingContext dc) {
+        dc.DrawDrawing(drawings);
+    }
+
+    public void Begin(Tool tool, Point p) {
+        anchor = p;
+        Drawing = true;
+        history.Push(tool);
+        var pen = new Pen(red, 3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round };
+        if (tool == Tool.Number) {
+            var text = new FormattedText((++number).ToString(), System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI Bold"), 16, Brushes.White,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            var badge = new DrawingGroup();
+            using (var dc = badge.Open()) {
+                double radius = Math.Max(13, text.Width / 2 + 5);
+                dc.DrawEllipse(red, new Pen(Brushes.White, 1.5), p, radius, radius);
+                dc.DrawText(text, new Point(p.X - text.Width / 2, p.Y - text.Height / 2));
+            }
+            drawings.Children.Add(badge);
+        } else if (tool == Tool.Line) {
+            straight = new GeometryDrawing(Filled ? red : null, pen, Geometry.Empty);
+            drawings.Children.Add(straight);
+        } else if (tool == Tool.Box) {
+            box = new RectangleGeometry(new Rect(p,p));
+            drawings.Children.Add(new GeometryDrawing(null, pen, box));
+        } else {
+            line = new PolyLineSegment();
+            line.Points.Add(p);
+            var figure = new PathFigure { StartPoint = p, Segments = { line } };
+            drawings.Children.Add(new GeometryDrawing(null, pen, new PathGeometry(new[] { figure })));
+        }
+    }
+
+    public void Update(Point p, bool snap = false) {
+        if (straight != null) straight.Geometry = LineGeometryFor(p, snap);
+        if (box != null) box.Rect = new Rect(anchor, p);
+        if (line != null && p != line.Points[line.Points.Count - 1]) line.Points.Add(p);
+    }
+
+    Geometry LineGeometryFor(Point end, bool snap) {
+        Vector direction = end - anchor;
+        double length = direction.Length;
+        if (length < 1) return Geometry.Empty;
+        direction /= length;
+        if (snap) {
+            const double step = Math.PI / 4;
+            double angle = Math.Round(Math.Atan2(direction.Y, direction.X) / step) * step;
+            direction = new Vector(Math.Cos(angle), Math.Sin(angle));
+            end = anchor + direction * length;
+        }
+        var shape = new StreamGeometry();
+        using (var dc = shape.Open()) {
+            dc.BeginFigure(anchor, false, false);
+            dc.LineTo(end, true, false);
+            Vector head = direction * Math.Min(13, length * (Arrows == Arrow.Both ? .4 : .7));
+            if ((Arrows & Arrow.Start) != 0) DrawHead(dc, anchor, -head);
+            if ((Arrows & Arrow.End) != 0) DrawHead(dc, end, head);
+        }
+        return shape;
+    }
+
+    void DrawHead(StreamGeometryContext dc, Point tip, Vector head) {
+        Vector wing = new Vector(-head.Y, head.X) * .48;
+        dc.BeginFigure(tip - head + wing, Filled, Filled);
+        dc.LineTo(tip, true, false);
+        dc.LineTo(tip - head - wing, true, false);
+    }
+
+    public void End() {
+        if (straight != null && straight.Geometry.IsEmpty()) Undo();
+        straight = null;
+        if (box != null && (box.Rect.Width < 1 || box.Rect.Height < 1)) Undo();
+        if (line != null && line.Points.Count == 1)
+            drawings.Children[Count - 1] = new GeometryDrawing(red, null, new EllipseGeometry(anchor, 1.5, 1.5));
+        box = null;
+        line = null;
+        Drawing = false;
+    }
+
+    public void Undo() {
+        if (Count == 0) return;
+        drawings.Children.RemoveAt(Count - 1);
+        if (history.Pop() == Tool.Number) number--;
+    }
+
+    public void Clear() {
+        drawings.Children.Clear();
+        history.Clear();
+        number = 0;
+    }
+
+    public BitmapSource Export(BitmapSource screen, Int32Rect bounds) {
+        var crop = new CroppedBitmap(screen, bounds);
+        if (Count == 0) {
+            var plain = new WriteableBitmap(crop);
+            plain.Freeze();
+            return plain;
+        }
+        // Composite only the source pixels and ink, excluding all editing controls.
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen()) {
+            dc.DrawImage(crop, new Rect(0, 0, bounds.Width, bounds.Height));
+            dc.PushTransform(new MatrixTransform(screen.PixelWidth / Width, 0, 0,
+                screen.PixelHeight / Height, -bounds.X, -bounds.Y));
+            dc.DrawDrawing(drawings);
+            dc.Pop();
+        }
+        var result = new RenderTargetBitmap(bounds.Width, bounds.Height, 96, 96, PixelFormats.Pbgra32);
+        result.Render(visual);
+        result.Freeze();
+        return result;
     }
 }

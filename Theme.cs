@@ -23,6 +23,14 @@ static class Theme {
     public const string Shade = "M12,2 A10,10 0 1 1 11.99,2 M12,2 V22 M12,7 H20 M12,12 H22 M12,17 H20";
     public const string Copy = "M9,8 H19 Q21,8 21,10 V19 Q21,21 19,21 H9 Q7,21 7,19 V10 Q7,8 9,8 Z M3,16 V5 Q3,3 5,3 H16";
     public const string Save = "M12,2 V15 M6,9 L12,15 18,9 M3,15 V21 H21 V15";
+    public const string Box = "M3,4 H21 V20 H3 Z";
+    public const string Line = "M4,20 L20,4";
+    public const string ArrowStart = " M4,10 V20 H14";
+    public const string ArrowEnd = " M10,4 H20 V14";
+    public const string Chevron = "M5,9 L12,16 19,9";
+    public const string Pencil = "M3,21 L4,16 17,3 Q18,2 19,3 L21,5 Q22,6 21,7 L8,20 Z M14,6 L18,10 M4,16 L8,20";
+    public const string Number = "M12,2 A10,10 0 1 1 11.99,2 M10,9 L12,7 V17 M10,17 H14";
+    public const string Undo = "M8,4 L2,10 8,16 M3,10 H15 A6,6 0 0 1 15,22 H12";
     public const string Pause = "M6,4 H9 V20 H6 Z M15,4 H18 V20 H15 Z";
     public const string Play = "M6,3 L20,12 6,21 Z";
     public const string Swap = "M3,7 H21 L16,2 M21,17 H3 L8,22";
