@@ -170,6 +170,7 @@ partial class Idle : Window {
                 }
             };pet.Loaded+=delegate{test.Start();};
         }
+        else new ScreenshotTools(pet);
         app.Run(pet);
     }
     // Combine indexed frames with one shared palette and explicit GIF timing.
