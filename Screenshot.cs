@@ -16,6 +16,8 @@ sealed class ScreenshotTools {
     static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, int key);
     [DllImport("user32.dll")]
     static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("dwmapi.dll")]
+    static extern int DwmFlush();
 
     readonly Window pet;
     readonly List<Window> pins = new List<Window>();
@@ -211,17 +213,34 @@ sealed class ScreenshotTools {
     }
 
     void StartCapture() {
+        StartCapture(null, false);
+    }
+
+    void StartCapture(ScreenshotText result, bool translate) {
         if (capture != null) { capture.Activate(); return; }
         try {
+            if (result != null) {
+                result.Hide();
+                DwmFlush();
+            }
             var bounds = Forms.SystemInformation.VirtualScreen;
             var targets = new SelectionMap(bounds,source.Handle);
             var screen = Snapshot(bounds);
-            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, targets) { Owner = pet };
-            capture.Closed += delegate { capture = null; };
+            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, targets,
+                result == null ? (bool?)null : translate) { Owner = pet };
+            capture.TextSelected += (image, auto) => ScreenshotText.ShowResult(pet, image, auto, StartCapture);
+            capture.Closed += delegate {
+                capture = null;
+                if (result != null && pet.IsLoaded) {
+                    result.Show();
+                    result.Activate();
+                }
+            };
             Place(capture, screen, bounds.Left, bounds.Top);
             capture.Activate();
         } catch (Exception ex) {
             if (capture != null) capture.Close();
+            if (result != null && !result.IsVisible && pet.IsLoaded) result.Show();
             MessageBox.Show(pet, ex.Message, "无法截图");
         }
     }
@@ -294,6 +313,8 @@ sealed class ScreenshotTools {
 }
 
 sealed partial class CaptureWindow : Window {
+    public event Action<BitmapSource,bool> TextSelected;
+    readonly bool? retakeTranslation;
     readonly BitmapSource screen;
     readonly Action<BitmapSource,int,int> pin;
     readonly Canvas canvas = new Canvas { Background = Brushes.Transparent };
@@ -326,7 +347,8 @@ sealed partial class CaptureWindow : Window {
     int drag = -1;
 
     public CaptureWindow(BitmapSource image, Action<BitmapSource,int,int> onPin, string pinKey,
-                         SelectionMap targets = null) {
+                         SelectionMap targets = null, bool? retakeTranslation = null) {
+        this.retakeTranslation = retakeTranslation;
         map = targets;
         screen = image;
         pin = onPin;
@@ -388,13 +410,13 @@ sealed partial class CaptureWindow : Window {
         AddTool(Annotations.Tool.Number, Theme.Number, "顺序标签");
         undo = AddButton(bar, Theme.Undo, "撤销标注  Ctrl+Z", Undo);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
-        AddButton(bar, Theme.ScanText, "提取文字", () => Extract(false));
-        AddButton(bar, Theme.Translate, "提取文字并翻译", () => Extract(true));
+        AddButton(bar, Theme.ScanText, retakeTranslation == false ? "提取文字  Enter" : "提取文字", () => Extract(false));
+        AddButton(bar, Theme.Translate, retakeTranslation == true ? "提取文字并翻译  Enter" : "提取文字并翻译", () => Extract(true));
         AddButton(bar, Theme.Pin, "贴图  " + pinKey, () => Finish(true));
         AddButton(bar, Theme.Save, "保存为 PNG", Save);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
         AddButton(bar, Theme.Close, "取消  Esc", Close);
-        AddButton(bar, Theme.Copy, "复制  Enter", () => Finish(false));
+        AddButton(bar, Theme.Copy, retakeTranslation.HasValue ? "复制" : "复制  Enter", () => Finish(false));
         Loaded += delegate { Reset(); };
         canvas.MouseLeftButtonDown += (s,e) => {
             if (toolbar.IsMouseOver || side.IsMouseOver || editor.IsMouseOver) return;
@@ -418,7 +440,7 @@ sealed partial class CaptureWindow : Window {
                 if (tool != Annotations.Tool.None) Choose(Annotations.Tool.None);
                 return;
             }
-            if (drag == 4 && e.ClickCount == 2) { Finish(false); return; }
+            if (drag == 4 && e.ClickCount == 2) { ConfirmSelection(); return; }
             canvas.CaptureMouse();
             SelectTo(start);
         };
@@ -457,9 +479,14 @@ sealed partial class CaptureWindow : Window {
         PreviewKeyDown += (s,e) => {
             if (HandleTextKey(e)) return;
             if (e.Key == Key.Escape) Close();
-            else if (e.Key == Key.Enter) Finish(false);
+            else if (e.Key == Key.Enter) ConfirmSelection();
             else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) Undo();
         };
+    }
+
+    void ConfirmSelection() {
+        if (!retakeTranslation.HasValue) Finish(false);
+        else if (!recommending) Extract(retakeTranslation.Value);
     }
 
     void Reset() {
@@ -698,6 +725,8 @@ sealed partial class CaptureWindow : Window {
         var px = Pixels(r, RenderSize, screen);
         var origin = PointToScreen(new Point());
         label.Text = string.Format("{0},{1}   {2} × {3} px", (int)origin.X + px.X, (int)origin.Y + px.Y, px.Width, px.Height);
+        if (ready && retakeTranslation.HasValue)
+            label.Text += retakeTranslation.Value ? "    Enter 提取并翻译" : "    Enter 提取文字";
         // Adjacent pixels on the virtual desktop may fall in a gap between monitors.
         var area = !workArea.IsEmpty && workArea.Contains(r) ? workArea : new Rect(RenderSize);
         bool badgeBelow = r.Top - area.Top < 38 && r.Height < 48;

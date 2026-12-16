@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -25,15 +26,13 @@ sealed partial class CaptureWindow {
         if (bounds.Width < 1 || bounds.Height < 1) return;
         var image = new CroppedBitmap(screen, bounds);
         image.Freeze();
-        var result = new ScreenshotText(image, translate) { Owner = Owner };
         Close();
-        result.Show();
-        result.Activate();
+        TextSelected(image, translate);
     }
 }
 
 static class LocalOcr {
-    public static async Task<string> Read(BitmapSource crop) {
+    public static async Task<string> Read(BitmapSource crop, CancellationToken token = default(CancellationToken)) {
         var engine = OcrEngine.TryCreateFromUserProfileLanguages();
         if (engine == null) throw new InvalidOperationException("请在 Windows 语言选项中安装文字识别组件。");
         double scale = Math.Min(2, (double)OcrEngine.MaxImageDimension / Math.Max(crop.PixelWidth, crop.PixelHeight));
@@ -53,7 +52,8 @@ static class LocalOcr {
                 catch (Exception ex) { pending.TrySetException(ex); }
             };
             var result = await pending.Task;
-            string enhanced = LineRecognizer.TryRead(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4), result);
+            token.ThrowIfCancellationRequested();
+            string enhanced = LineRecognizer.TryRead(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4), result, token);
             if (!String.IsNullOrWhiteSpace(enhanced)) return enhanced;
             var text = new OcrParagraphs();
             foreach (var line in result.Lines)
@@ -136,9 +136,10 @@ sealed class ScreenshotText : Window {
     readonly TextBlock hint = Label("", 14);
     readonly Border dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
         Margin = new Thickness(3,0,8,0) };
-    readonly Button translate, settings;
+    readonly Button translate, settings, retake;
     readonly Grid body = new Grid();
     readonly Border original, translated;
+    readonly Border modeIcon = new Border();
     readonly ProgressBar progress = new ProgressBar { Height = 2, IsIndeterminate = true,
         Foreground = Theme.Blue, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     Translation config;
@@ -180,7 +181,7 @@ sealed class ScreenshotText : Window {
         return button;
     }
 
-    static DockPanel Frame(Window window, string icon) {
+    static DockPanel Frame(Window window, Border badge, Button headerAction = null) {
         window.FontFamily = new FontFamily("Microsoft YaHei UI");
         window.FontSize = 14;
         window.Background = Surface;
@@ -198,6 +199,7 @@ sealed class ScreenshotText : Window {
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions, true);
         DockAt(header, actions, Dock.Right);
+        if (headerAction != null) actions.Children.Add(headerAction);
         if (window.ResizeMode != ResizeMode.NoResize) {
             var minimize = ActionButton(null, "M4,12 H20", delegate { window.WindowState = WindowState.Minimized; });
             minimize.ToolTip = "最小化";
@@ -216,11 +218,11 @@ sealed class ScreenshotText : Window {
         var close = ActionButton(null, Theme.Close, window.Close);
         close.ToolTip = "关闭  Esc";
         actions.Children.Add(close);
-        var mark = Theme.Icon(icon, 18);
-        mark.SetValue(Control.ForegroundProperty, Brushes.White);
-        DockAt(header, new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(8),
-            Background = new LinearGradientBrush(Color.FromRgb(41,151,255), Color.FromRgb(6,96,210), 60),
-            Child = mark }, Dock.Left);
+        badge.SetValue(Control.ForegroundProperty, Brushes.White);
+        badge.Width = badge.Height = 28;
+        badge.CornerRadius = new CornerRadius(8);
+        badge.Background = new LinearGradientBrush(Color.FromRgb(41,151,255), Color.FromRgb(6,96,210), 60);
+        DockAt(header, badge, Dock.Left);
         var title = Label("", 16);
         title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = window });
         title.Margin = new Thickness(9,0,0,0);
@@ -279,12 +281,36 @@ sealed class ScreenshotText : Window {
         translated.Margin = wide ? new Thickness(6,0,0,0) : new Thickness(0,6,0,0);
     }
 
-    public ScreenshotText(BitmapSource image, bool auto) {
-        Title = auto ? "截图翻译" : "提取文字";
+    public static void ShowResult(Window owner, BitmapSource image, bool auto, Action<ScreenshotText,bool> startCapture) {
+        var result = owner.OwnedWindows.OfType<ScreenshotText>().FirstOrDefault();
+        if (result == null) {
+            result = new ScreenshotText(auto, startCapture) { Owner = owner };
+            result.Show();
+        } else if (result.WindowState == WindowState.Minimized) {
+            result.WindowState = WindowState.Normal;
+        }
+        result.Activate();
+        result.Recognize(image, auto);
+    }
+
+    void SetMode(bool both) {
+        Title = both ? "截图翻译" : "提取文字";
+        modeIcon.Child = Theme.Icon(both ? Theme.Translate : Theme.ScanText, 18);
+        MinHeight = both ? 390 : 280;
+        translated.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        retake.ToolTip = both ? "重新框选，按 Enter 提取并翻译" : "重新框选，按 Enter 提取文字";
+        ArrangePanes();
+    }
+
+    ScreenshotText(bool auto, Action<ScreenshotText,bool> startCapture) {
         Width = 620; Height = Math.Min(SystemParameters.WorkArea.Height, auto ? 590 : 364);
-        MinWidth = 386; MinHeight = auto ? 390 : 280;
+        MinWidth = 386;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var root = Frame(this, auto ? Theme.Translate : Theme.ScanText);
+        retake = ActionButton("重新截图", Theme.Capture, delegate {
+            startCapture(this, translated.Visibility == Visibility.Visible);
+        });
+        retake.Margin = new Thickness(0,0,8,0);
+        var root = Frame(this, modeIcon, retake);
         var footer = new DockPanel { Margin = new Thickness(18,12,16,14) };
         DockAt(root, footer, Dock.Bottom);
         translate = ActionButton("翻译", Theme.Translate, Translate, true);
@@ -307,11 +333,10 @@ sealed class ScreenshotText : Window {
         body.ColumnDefinitions.Add(new ColumnDefinition());
         original = Section("原文", source, count);
         translated = Section("译文", output, language);
-        translated.Visibility = auto ? Visibility.Visible : Visibility.Collapsed;
         body.Children.Add(original);
         body.Children.Add(translated);
         body.SizeChanged += delegate { ArrangePanes(); };
-        ArrangePanes();
+        SetMode(auto);
         source.TextChanged += delegate {
             output.Clear();
             count.Text = source.Text.Length + " 个字符";
@@ -330,27 +355,54 @@ sealed class ScreenshotText : Window {
                 if (request == null) Translate();
             }
         };
-        Closed += delegate { if (request != null) request.Cancel(); };
+        Closed += delegate { Supersede(); };
+    }
+
+    // Detach before cancelling: an old continuation must never change the new result.
+    void Supersede() {
+        var old = request;
+        request = null;
+        if (old != null) old.Cancel();
+    }
+
+    async void Recognize(BitmapSource image, bool auto) {
+        Supersede();
+        if (auto != (translated.Visibility == Visibility.Visible)) SetMode(auto);
+        source.IsReadOnly = true;
+        // Do not let Ctrl+Z restore text from an earlier screenshot.
+        source.IsUndoEnabled = false;
+        retake.IsEnabled = translate.IsEnabled = settings.IsEnabled = false;
+        SetTranslateButton("翻译", false);
+        source.Text = output.Text = "";
+        source.ScrollToHome();
+        output.ScrollToHome();
+        count.Text = language.Text = hint.Text = "";
+        config = null;
+        progress.Visibility = Visibility.Visible;
         Notice("正在本机识别文字…", Theme.Blue);
-        Loaded += async delegate {
+        using (var current = new CancellationTokenSource()) {
+            request = current;
             try {
-                string text = await Task.Run(() => LocalOcr.Read(image));
-                if (!IsVisible) return;
+                string text = await Task.Run(() => LocalOcr.Read(image, current.Token), current.Token);
+                if (request != current) return;
                 source.Text = text;
                 if (text.Length == 0) Notice("未识别到文字，可手动输入", Error);
                 else Notice("已在本机识别，可编辑原文", Success);
-            } catch (Exception ex) { Notice("识别失败：" + ex.Message, Error); }
-            image = null;
-            if (!IsVisible) return;
-            progress.Visibility = Visibility.Hidden;
-            source.IsReadOnly = false;
-            settings.IsEnabled = true;
-            translate.IsEnabled = !String.IsNullOrWhiteSpace(source.Text);
-            try { config = Translation.Load(); }
-            catch { Notice("无法读取翻译配置，请重新设置", Error); }
-            language.Text = config == null ? "" : config.Target;
-            if (auto && translate.IsEnabled) Translate();
-        };
+            } catch (Exception ex) {
+                if (request != current) return;
+                Notice("识别失败：" + ex.Message, Error);
+            }
+            request = null;
+        }
+        progress.Visibility = Visibility.Hidden;
+        source.IsUndoEnabled = true;
+        source.IsReadOnly = false;
+        retake.IsEnabled = settings.IsEnabled = true;
+        translate.IsEnabled = !String.IsNullOrWhiteSpace(source.Text);
+        try { config = Translation.Load(); }
+        catch { Notice("无法读取翻译配置，请重新设置", Error); }
+        language.Text = config == null ? "" : config.Target;
+        if (auto && translate.IsEnabled) Translate();
     }
 
     static void Field(Panel panel, string caption, Control input) {
@@ -388,7 +440,7 @@ sealed class ScreenshotText : Window {
             MaxHeight = SystemParameters.WorkArea.Height, ShowInTaskbar = false, SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize, Topmost = owner.Topmost,
             WindowStartupLocation = fromPet ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner };
-        var root = Frame(dialog, Sliders);
+        var root = Frame(dialog, new Border { Child = Theme.Icon(Sliders, 18) });
         var panel = new StackPanel { Margin = new Thickness(22,4,22,0) };
         var url = new TextBox { Text = current.Url };
         var model = new TextBox { Text = current.Model };
@@ -449,8 +501,7 @@ sealed class ScreenshotText : Window {
         catch { config = null; }
         if (config == null && !Configure(true)) return;
         if (translated.Visibility != Visibility.Visible) {
-            Title = "截图翻译";
-            MinHeight = 390;
+            SetMode(true);
             if (WindowState == WindowState.Normal && body.ActualWidth < 800) {
                 Height = Math.Max(Height, Math.Min(SystemParameters.WorkArea.Height, 590));
                 var screen = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle);
@@ -459,8 +510,6 @@ sealed class ScreenshotText : Window {
                     screen.WorkingArea.Width, screen.WorkingArea.Height));
                 Top = Math.Max(workArea.Top, Math.Min(Top, workArea.Bottom - Height));
             }
-            translated.Visibility = Visibility.Visible;
-            ArrangePanes();
         }
         output.Clear();
         settings.IsEnabled = false;
@@ -469,27 +518,34 @@ sealed class ScreenshotText : Window {
         hint.Text = "正在翻译…";
         SetTranslateButton("取消翻译", true);
         progress.Visibility = Visibility.Visible;
-        request = new CancellationTokenSource();
+        var current = request = new CancellationTokenSource();
         try {
             Notice("正在通过 " + config.Endpoint().Host + " 翻译…", Theme.Blue);
-            output.Text = await config.Send(source.Text, request.Token);
+            string result = await config.Send(source.Text, current.Token);
+            if (request != current) return;
+            current.Token.ThrowIfCancellationRequested();
+            output.Text = result;
             hint.Text = "";
             Notice("翻译完成 · " + config.Model, Success);
         } catch (OperationCanceledException) {
-            hint.Text = request.IsCancellationRequested ? "已取消翻译" : "翻译超时，请重试";
+            if (request != current) return;
+            hint.Text = current.IsCancellationRequested ? "已取消翻译" : "翻译超时，请重试";
             Notice(hint.Text, Theme.Muted);
         } catch (Exception ex) {
+            if (request != current) return;
             hint.Text = ex.Message;
             hint.TextWrapping = TextWrapping.Wrap;
             Notice("翻译未完成，请检查设置后重试", Error);
             status.ToolTip = ex.Message;
         } finally {
-            request.Dispose();
-            request = null;
-            progress.Visibility = Visibility.Hidden;
-            source.IsReadOnly = false;
-            settings.IsEnabled = true;
-            SetTranslateButton(output.Text.Length == 0 ? "重试" : "重新翻译", false);
+            current.Dispose();
+            if (request == current) {
+                request = null;
+                progress.Visibility = Visibility.Hidden;
+                source.IsReadOnly = false;
+                settings.IsEnabled = true;
+                SetTranslateButton(output.Text.Length == 0 ? "重试" : "重新翻译", false);
+            }
         }
     }
 }

@@ -40,7 +40,7 @@ sealed class OcrParagraphs {
         if (row.IsEmpty || previous.IsEmpty) return newline;
         double height = Math.Max(previous.Height, row.Height);
         double gap = row.Top - previous.Bottom;
-        if (gap >= height) return newline + newline;
+        if (gap >= height) return newline;
         if (gap < -height * .15 || Math.Abs(row.Left - previous.Left) > height * .65 ||
             Math.Min(previous.Height, row.Height) < height * .7 ||
             previous.Width < height * 8 || structured.IsMatch(last) || structured.IsMatch(line))
@@ -85,7 +85,7 @@ sealed class LineRecognizer {
         }
     }
 
-    public static string TryRead(BitmapSource image, OcrResult layout) {
+    public static string TryRead(BitmapSource image, OcrResult layout, System.Threading.CancellationToken token) {
         try {
             var reader = shared.Value;
             if (reader.session == null) return null;
@@ -107,6 +107,7 @@ sealed class LineRecognizer {
                 }
                 var text = new OcrParagraphs();
                 foreach (var row in rows) {
+                    token.ThrowIfCancellationRequested();
                     var bounds = row;
                     bounds.Inflate(row.Height * .35, row.Height * .17);
                     bounds.Intersect(new Rect(0, 0, image.PixelWidth, image.PixelHeight));
@@ -117,7 +118,8 @@ sealed class LineRecognizer {
                 }
                 return text.ToString();
             }
-        } catch (Exception ex) {
+        } catch (OperationCanceledException) { throw; }
+        catch (Exception ex) {
             System.Diagnostics.Debug.WriteLine(ex);
             return null;
         }
