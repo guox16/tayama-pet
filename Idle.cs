@@ -23,19 +23,28 @@ partial class Idle : Window {
     bool paused;
     readonly MenuItem pause=new MenuItem{Header="暂停动效"};
     readonly MenuItem smokeAction=new MenuItem{Header="抽一支烟"};
-    double? smokeStart;
+    enum SmokeMode { None, Puff, Full }
+    SmokeMode smokeMode;
+    double smokeStart, nextPuff;
 
-    bool CanSmoke {get{return !working && !turning && !paused && !smokeStart.HasValue;}}
+    bool CanSmoke {get{return !working && !turning && !paused && smokeMode==SmokeMode.None;}}
+    double SmokeDuration {get{return smokeMode==SmokeMode.Puff?PuffSeconds:SmokeSeconds;}}
+    void SchedulePuff(double t){
+        nextPuff=t+120+180*random.NextDouble();
+    }
+    void TryIdlePuff(double t){
+        if(t>=nextPuff && CanSmoke)StartSmoking(SmokeMode.Puff,t);
+    }
     void UpdateSmokeAction(){
         smokeAction.Visibility=working?Visibility.Collapsed:Visibility.Visible;
         smokeAction.IsEnabled=CanSmoke;
-        smokeAction.Header=smokeStart.HasValue?"抽烟中…":"抽一支烟";
+        smokeAction.Header=smokeMode!=SmokeMode.None?"抽烟中…":"抽一支烟";
     }
-    void StartSmoking(){
+    void StartSmoking(SmokeMode mode,double t){
         if(!CanSmoke)return;
-        // Warm up on first use, off screen, before starting the one-shot clock.
+        smokeMode=mode;
         if(shutCel==null)RenderPixels(.7,false,5,.7);
-        smokeStart=clock.Elapsed.TotalSeconds;
+        smokeStart=t;
         UpdateSmokeAction();
     }
     static double Smooth(double x){
@@ -69,24 +78,26 @@ partial class Idle : Window {
         var data=new byte[W*H*4];bmp.CopyPixels(data,W*4,0);return data;
     }
     BitmapSource Frame(double t,bool closed,int index=5){
-        double elapsed=smokeStart.HasValue?t-smokeStart.Value:-1;
-        if(elapsed>=SmokeSeconds){
-            smokeStart=null;
+        double elapsed=t-smokeStart;
+        if(smokeMode!=SmokeMode.None && elapsed>=SmokeDuration){
+            smokeMode=SmokeMode.None;
+            SchedulePuff(t);
             UpdateSmokeAction();
         }
         RenderPixels(t,closed,index,elapsed);
         surface.WritePixels(new Int32Rect(0,0,W,H),output,W*4,0);
         return surface;
     }
-    // Breathing runs on the idle clock. Only the requested action uses elapsed time.
+    // Breathing runs on the idle clock through both actions.
     void RenderPixels(double t,bool closed,int index,double cycle){
-        bool smoking=cycle>=0 && cycle<SmokeSeconds && !working && !turning && index==5;
+        bool smoking=smokeMode!=SmokeMode.None && cycle>=0 && !working && !turning && index==5;
+        bool puff=smokeMode==SmokeMode.Puff;
         // Glance at the pack before reaching. Do not move the eye contour.
         double glance=smoking && !closed?Pulse(cycle,6.10,7.30,9.52,10.63)*(1-Eyelids(cycle)):0;
-        var head=smoking?new HeadMotion(cycle):default(HeadMotion);
+        var head=smoking?new HeadMotion(cycle,puff):default(HeadMotion);
         var pixels=closed && !working?closedEyes:settling[working?1:0,index];
         double breath=Breath(t);
-        double blend=smoking?Pulse(cycle,.12,.66,15.65,15.96):0;
+        double blend=smoking?Pulse(cycle,.12,.66,puff?3.88:15.65,SmokeDuration-.04):0;
         // Only the body goes through the hair and facial displacement field.
         // Composite the hands and the rigid props in the resulting coordinates.
         if(blend>0){
@@ -191,16 +202,18 @@ partial class Idle : Window {
         var quit=new MenuItem{Header="退出"};
         quit.Click+=delegate{Close();};
         change.Click+=delegate{Switch();};
-        smokeAction.Click+=delegate{StartSmoking();};
+        smokeAction.Click+=delegate{StartSmoking(SmokeMode.Full,clock.Elapsed.TotalSeconds);};
         ContextMenu=new ContextMenu{Items={change,smokeAction,pause,quit}};
         UpdateSmokeAction();
         nextBlink=3+random.NextDouble()*3;
+        SchedulePuff(0);
         timer.Tick+=delegate{
             double t=clock.Elapsed.TotalSeconds;
             if(t>=nextBlink){reopen=t+.135;nextBlink=t+3+random.NextDouble()*3;}
             blinking=!working && t<reopen;
             if(turning)Turn(t);
             else{
+                TryIdlePuff(t);
                 Frame(t,blinking);
                 // DispatcherTimer starts counting again after the handler returns.
                 double cost=working?0:(clock.Elapsed.TotalSeconds-t)*1000;
@@ -215,24 +228,50 @@ partial class Idle : Window {
     bool SmokeActionTest(){
         const double pickup=8.4;
         Frame(SmokeSeconds+pickup,false);
-        if(smokeStart.HasValue || shutCel!=null || !smokeAction.IsEnabled)return false;
+        if(smokeMode!=SmokeMode.None || shutCel!=null || !smokeAction.IsEnabled)return false;
         var idle=(byte[])output.Clone();
         smokeAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        nextPuff=pickup;
+        TryIdlePuff(pickup);
         Frame(pickup,false);
-        if(!smokeStart.HasValue || smokeAction.IsEnabled || System.Linq.Enumerable.SequenceEqual(output,idle))return false;
+        if(smokeMode!=SmokeMode.Full || smokeAction.IsEnabled || System.Linq.Enumerable.SequenceEqual(output,idle))return false;
         Frame(SmokeSeconds,false);
-        if(smokeStart.HasValue || !smokeAction.IsEnabled)return false;
+        if(smokeMode!=SmokeMode.None || !smokeAction.IsEnabled)return false;
         Frame(SmokeSeconds+pickup,false);
         return System.Linq.Enumerable.SequenceEqual(output,idle);
+    }
+    // Advance the idle clock directly so the test need not wait several minutes.
+    bool IdlePuffTest(){
+        double due=nextPuff;
+        if(due<SmokeSeconds+120 || due>SmokeSeconds+300)return false;
+        TryIdlePuff(due-.01);
+        if(smokeMode!=SmokeMode.None)return false;
+        paused=true;TryIdlePuff(due);paused=false;
+        working=true;TryIdlePuff(due);working=false;
+        turning=true;TryIdlePuff(due);turning=false;
+        if(smokeMode!=SmokeMode.None)return false;
+
+        double end=due+PuffSeconds+.01;
+        Frame(end,false);
+        var idle=(byte[])output.Clone();
+        TryIdlePuff(due);
+        TryIdlePuff(due+1.8);
+        Frame(due+1.8,false);
+        if(smokeMode!=SmokeMode.Puff || smokeStart!=due || smokeAction.IsEnabled)return false;
+        Frame(end,false);
+        return smokeMode==SmokeMode.None && smokeAction.IsEnabled &&
+               nextPuff>=end+120 && nextPuff<=end+300 && System.Linq.Enumerable.SequenceEqual(output,idle);
     }
     [STAThread] static void Main(string[] args){
         var app=new Application();
         var pet=new Idle();
-        if(args.Length>0 && args[0]=="--smoking"){pet.Preview(false,true);return;}
+        if(args.Length>0 && args[0]=="--smoking"){pet.Preview(false,SmokeMode.Full);return;}
+        if(args.Length>0 && args[0]=="--puff"){pet.Preview(false,SmokeMode.Puff);return;}
         if(args.Length>0 && args[0]=="--preview"){pet.Preview(false);return;}
         if(args.Length>0 && args[0]=="--whirl"){pet.Preview(true);return;}
         if(args.Length>0 && args[0]=="--test"){
             if(!pet.SmokeActionTest()){Environment.ExitCode=7;return;}
+            if(!pet.IdlePuffTest()){Environment.ExitCode=11;return;}
             if(!pet.SingleFigureTest()){Environment.ExitCode=6;return;}
             pet.Opacity=0;pet.nextBlink=.35;
             int n=0;bool sawBlink=false;
@@ -246,17 +285,17 @@ partial class Idle : Window {
                 if(n==13 && pet.timer.IsEnabled)Environment.ExitCode=2;
                 if(n==16){
                     if(!pet.timer.IsEnabled)Environment.ExitCode=3;
-                    if(!pet.smokeStart.HasValue)Environment.ExitCode=8;
+                    if(pet.smokeMode!=SmokeMode.Full)Environment.ExitCode=8;
                     pet.Switch();
                 }
                 if(n==42){
                     if(!pet.working || pet.turning)Environment.ExitCode=4;
-                    if(pet.smokeStart.HasValue || pet.smokeAction.IsEnabled)Environment.ExitCode=9;
+                    if(pet.smokeMode!=SmokeMode.None || pet.smokeAction.IsEnabled)Environment.ExitCode=9;
                     pet.Switch();
                 }
                 if(n==68){
                     if(pet.working || pet.turning)Environment.ExitCode=5;
-                    if(pet.smokeStart.HasValue || !pet.smokeAction.IsEnabled)Environment.ExitCode=10;
+                    if(pet.smokeMode!=SmokeMode.None || !pet.smokeAction.IsEnabled)Environment.ExitCode=10;
                     pet.Close();
                 }
             };pet.Loaded+=delegate{test.Start();};
@@ -265,12 +304,13 @@ partial class Idle : Window {
         app.Run(pet);
     }
     // Combine indexed frames with one shared palette and explicit GIF timing.
-    void Preview(bool whirl,bool smoking=false){
-        if(smoking)smokeStart=0;
-        string path=smoking?"design/tayama-smoking.gif":whirl?"design/tayama-switch.gif":"design/tayama-idle.gif";
+    void Preview(bool whirl,SmokeMode mode=SmokeMode.None){
+        smokeMode=mode;
+        bool smoking=mode!=SmokeMode.None;
+        string path=mode==SmokeMode.Puff?"design/tayama-puff.gif":smoking?"design/tayama-smoking.gif":whirl?"design/tayama-switch.gif":"design/tayama-idle.gif";
         int width=whirl?222:smoking?240:180, height=whirl?456:smoking?600:360;
         const int smokeFps=25;
-        int frameCount=whirl?192:smoking?SmokeSeconds*smokeFps:80;
+        int frameCount=whirl?192:smoking?(int)Math.Round(SmokeDuration*smokeFps):80;
         using(var output=File.Create(path)){
             BitmapPalette palette=null;
             SmokePreview smokePalette=null;

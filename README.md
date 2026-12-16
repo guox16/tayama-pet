@@ -16,6 +16,7 @@
 角色图片已嵌入程序，构建后可以单独运行 `Tayama.exe`。启动后，桌宠会出现在主屏幕右下角。
 
 - 按住鼠标左键拖动角色。
+- 下班待机时，田山每隔 2～5 分钟会随机[抽一口烟](design/tayama-puff.gif)，放下手时轻轻吐烟，烟的长度保持不变。暂停时倒计时也会暂停。每次抽烟结束或换回下班造型后，都会重新随机计时。
 - 下班造型时，右键点击田山，选择「抽一支烟」即可播放一次 [16 秒的抽烟动作](design/tayama-smoking.gif)。播完自动回到待机。暂停和继续会保留播放进度，换装会结束动作，换回来后需要重新点击才能播放。
 - 双击角色或在右键菜单里切换上班的山田和下班的田山。角色会屈膝起跳，在空中转身换装，落地后站稳。全程约 1.96 秒，其中落地后收手约 0.55 秒，暂停时直接换装。
 - 右键菜单可以暂停、继续动效或退出。
@@ -58,10 +59,11 @@ Start-Process .\Tayama.exe -ArgumentList '--test' -Wait -PassThru
 Start-Process .\Tayama.exe -ArgumentList '--preview' -Wait
 Start-Process .\Tayama.exe -ArgumentList '--whirl' -Wait
 Start-Process .\Tayama.exe -ArgumentList '--smoking' -Wait
+Start-Process .\Tayama.exe -ArgumentList '--puff' -Wait
 ```
 
-`--smoking` 使用桌宠的待机渲染逻辑导出 `design/tayama-smoking.gif`，每秒 25 帧，共 400 帧。`Smoking.cs` 负责动作与遮挡，`SmokePreview.cs` 只处理 GIF 配色。
+`--smoking` 导出完整抽烟动作 `design/tayama-smoking.gif`（16 秒，400 帧）。`--puff` 导出待机时的单口动作 `design/tayama-puff.gif`（4.4 秒，110 帧）。两者均使用桌宠的渲染逻辑，每秒 25 帧。`Smoking.cs` 负责动作与遮挡，`SmokePreview.cs` 只处理 GIF 配色。
 
-自测会检查抽烟动作只在点击后播放一次、暂停后能继续、换装后不自动重播，还会核对双向换装中每帧的人物数量，并逐像素比对同一时刻的换装末帧和待机画面。成功时进程退出码为 0。`--preview` 会更新 `design/tayama-idle.gif`，并生成两张用于检查的静态帧。`--whirl` 导出 192 帧的双向切换预览。换装效果见 `Whirl.cs`，起跳与落地的关键帧来自 `design/jump-tayama.png` 和 `design/jump-yamada.png`，过渡帧来自 `design/step-tayama.png` 和 `design/step-yamada.png`，收尾采用 `design/settle-tayama.png` 和 `design/settle-yamada.png` 中的独立全身帧，每帧只绘制一个人物，工作装立绘见 `design/yamada-work-v1.png`。
+自测会检查待机抽一口的触发间隔、动作互斥和待机恢复，确认完整抽烟动作只在点击后播放一次、暂停后能继续、换装后不自动重播，还会核对双向换装中每帧的人物数量，并逐像素比对同一时刻的换装末帧和待机画面。成功时进程退出码为 0。`--preview` 会更新 `design/tayama-idle.gif`，并生成两张用于检查的静态帧。`--whirl` 导出 192 帧的双向切换预览。换装效果见 `Whirl.cs`，起跳与落地的关键帧来自 `design/jump-tayama.png` 和 `design/jump-yamada.png`，过渡帧来自 `design/step-tayama.png` 和 `design/step-yamada.png`，收尾采用 `design/settle-tayama.png` 和 `design/settle-yamada.png` 中的独立全身帧，每帧只绘制一个人物，工作装立绘见 `design/yamada-work-v1.png`。
 
 角色取材于地主的漫画《在超市后门吸烟的二人》，造型参考[动画官方角色设定](https://yanisuu.com/character/)。本项目为非官方同人作品。

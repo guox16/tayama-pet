@@ -5,6 +5,7 @@ using System.Windows.Media.Imaging;
 
 partial class Idle {
     const int SmokeSeconds=16;
+    const double PuffSeconds=4.4;
     const double LitAt=12.36;
     const double TuckAt=13.96, PocketedAt=15.16;
     const double ReleaseAt=6.34, StubLength=36;
@@ -80,8 +81,9 @@ partial class Idle {
     // The inverse head transform fades into the collar in the body layer.
     struct HeadMotion {
         public double dx,dy,sine,cosine,compression;
-        public HeadMotion(double t){
-            double draw=Pulse(t,.80,1.58,1.94,2.58)+Pulse(t,3.88,4.66,5.04,5.66);
+        public HeadMotion(double t,bool puff){
+            double draw=Pulse(t,.80,1.58,1.94,2.58);
+            if(!puff)draw+=Pulse(t,3.88,4.66,5.04,5.66);
             double lift=Pulse(t,2.1,2.86,3.12,3.98)+Pulse(t,5.15,5.88,6.14,6.65)
                        +Pulse(t,12.8,14.0,14.51,15.68);
             double look=Pulse(t,6.0,7.54,8.69,10.12);
@@ -332,14 +334,16 @@ partial class Idle {
         dc.DrawEllipse(Brushes.OrangeRed,null,tip,5,5);
     }
     void RaiseHand(DrawingContext dc,double t,ArmAnchors anchors){
-        double sip=Pulse(t,.8,1.55,2.1,2.9)+Pulse(t,3.8,4.6,5.1,5.9);
+        bool puff=smokeMode==SmokeMode.Puff;
+        double sip=Pulse(t,.8,1.55,2.1,2.9);
+        if(!puff)sip+=Pulse(t,3.8,4.6,5.1,5.9);
         double seat=Pulse(t,ClearPack,10.96,13.30,14.46);
         double raised=sip+seat;
         double flick=Pulse(t,6.08,6.3,6.4,6.89);
         double lower=Pulse(t,6.78,7.80,ClearPack,10.96);
         double reach=Span(t,7.59,8.17);
         double pull=Pull(t);
-        double distance=HoldDepth-9*Span(t,1.92,2.82)-6*Span(t,3.2,4.23)+15*Span(t,ReleaseAt,6.89);
+        double distance=puff?HoldDepth:HoldDepth-9*Span(t,1.92,2.82)-6*Span(t,3.2,4.23)+15*Span(t,ReleaseAt,6.89);
         double angle=.45-.29*sip+(MouthAngle-.45)*seat+(FlickAngle-.45)*flick+raised*anchors.tilt;
         var rest=new Point(99,375)+anchors.chest;
         var filter=rest+raised*(anchors.lips-rest)+flick*(ReleaseFilter+anchors.chest-rest);
@@ -386,7 +390,7 @@ partial class Idle {
         bool lit=t<ReleaseAt || t>=LitAt;
         if(t<ReleaseAt || t>=ClearPack){
             double length=StickLength;
-            if(t<ReleaseAt)length-=12*Span(t,1.55,2.45)+(46-StubLength)*Span(t,4.6,5.8);
+            if(!puff && t<ReleaseAt)length-=12*Span(t,1.55,2.45)+(46-StubLength)*Span(t,4.6,5.8);
             var tip=filter-length*new Vector(Math.Cos(angle),Math.Sin(angle));
             Cigarette(dc,filter,tip,lit,sip>.97);
             if(lit){
