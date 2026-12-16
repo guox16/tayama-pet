@@ -139,7 +139,6 @@ sealed class ScreenshotText : Window {
     readonly Button translate, settings, retake;
     readonly Grid body = new Grid();
     readonly Border original, translated;
-    readonly Border modeIcon = new Border();
     readonly ProgressBar progress = new ProgressBar { Height = 2, IsIndeterminate = true,
         Foreground = Theme.Blue, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     Translation config;
@@ -181,7 +180,8 @@ sealed class ScreenshotText : Window {
         return button;
     }
 
-    static DockPanel Frame(Window window, Border badge, Button headerAction = null) {
+    static DockPanel Frame(Window window, Button headerAction = null) {
+        window.Icon = Theme.AppIcon;
         window.FontFamily = new FontFamily("Microsoft YaHei UI");
         window.FontSize = 14;
         window.Background = Surface;
@@ -218,10 +218,8 @@ sealed class ScreenshotText : Window {
         var close = ActionButton(null, Theme.Close, window.Close);
         close.ToolTip = "关闭  Esc";
         actions.Children.Add(close);
-        badge.SetValue(Control.ForegroundProperty, Brushes.White);
-        badge.Width = badge.Height = 28;
-        badge.CornerRadius = new CornerRadius(8);
-        badge.Background = new LinearGradientBrush(Color.FromRgb(41,151,255), Color.FromRgb(6,96,210), 60);
+        var badge = new Image { Source = Theme.AppIcon, Width = 28, Height = 28 };
+        RenderOptions.SetBitmapScalingMode(badge, BitmapScalingMode.HighQuality);
         DockAt(header, badge, Dock.Left);
         var title = Label("", 16);
         title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = window });
@@ -295,7 +293,6 @@ sealed class ScreenshotText : Window {
 
     void SetMode(bool both) {
         Title = both ? "截图翻译" : "提取文字";
-        modeIcon.Child = Theme.Icon(both ? Theme.Translate : Theme.ScanText, 18);
         MinHeight = both ? 390 : 280;
         translated.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
         retake.ToolTip = both ? "重新框选，按 Enter 提取并翻译" : "重新框选，按 Enter 提取文字";
@@ -310,7 +307,7 @@ sealed class ScreenshotText : Window {
             startCapture(this, translated.Visibility == Visibility.Visible);
         });
         retake.Margin = new Thickness(0,0,8,0);
-        var root = Frame(this, modeIcon, retake);
+        var root = Frame(this, retake);
         var footer = new DockPanel { Margin = new Thickness(18,12,16,14) };
         DockAt(root, footer, Dock.Bottom);
         translate = ActionButton("翻译", Theme.Translate, Translate, true);
@@ -440,7 +437,7 @@ sealed class ScreenshotText : Window {
             MaxHeight = SystemParameters.WorkArea.Height, ShowInTaskbar = false, SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize, Topmost = owner.Topmost,
             WindowStartupLocation = fromPet ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner };
-        var root = Frame(dialog, new Border { Child = Theme.Icon(Sliders, 18) });
+        var root = Frame(dialog);
         var panel = new StackPanel { Margin = new Thickness(22,4,22,0) };
         var url = new TextBox { Text = current.Url };
         var model = new TextBox { Text = current.Model };

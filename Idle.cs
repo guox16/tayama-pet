@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Collections.Generic;
+using Forms = System.Windows.Forms;
 
 partial class Idle : Window {
     const int W=210,H=600;
@@ -175,6 +176,7 @@ partial class Idle : Window {
     }
     Idle(){
         Title="田山 · 待机预览";
+        Icon=Theme.AppIcon;
         WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;
         Topmost=true;ShowInTaskbar=false;ResizeMode=ResizeMode.NoResize;
         SizeToContent=SizeToContent.WidthAndHeight;
@@ -300,8 +302,37 @@ partial class Idle : Window {
                 }
             };pet.Loaded+=delegate{test.Start();};
         }
-        else new ScreenshotTools(pet);
+        else {
+            new ScreenshotTools(pet);
+            pet.RunWithTray(app);
+            return;
+        }
         app.Run(pet);
+    }
+
+    void RunWithTray(Application app){
+        using(var stream=typeof(Idle).Assembly.GetManifestResourceStream("tayama.ico"))
+        using(var icon=new System.Drawing.Icon(stream,Forms.SystemInformation.SmallIconSize))
+        using(var tray=new Forms.NotifyIcon{Icon=icon,Text="田山桌宠"}){
+            tray.MouseClick+=(s,e)=>{
+                if(e.Button==Forms.MouseButtons.Right){
+                    Activate();
+                    ContextMenu.PlacementTarget=this;
+                    ContextMenu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+                    ContextMenu.IsOpen=true;
+                }else if(e.Button==Forms.MouseButtons.Left){
+                    foreach(Window window in OwnedWindows){
+                        if(!(window is ScreenshotText) || !window.IsVisible)continue;
+                        if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
+                        window.Activate();
+                        return;
+                    }
+                    Activate();
+                }
+            };
+            tray.Visible=true;
+            app.Run(this);
+        }
     }
     // Combine indexed frames with one shared palette and explicit GIF timing.
     void Preview(bool whirl,SmokeMode mode=SmokeMode.None){

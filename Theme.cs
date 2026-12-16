@@ -2,15 +2,21 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 static class Theme {
     static readonly ResourceDictionary styles;
+    public static readonly BitmapFrame AppIcon;
     public static readonly Brush Blue = new SolidColorBrush(Color.FromRgb(8,120,243));
     public static readonly Brush Dark = new SolidColorBrush(Color.FromArgb(230,16,22,32));
     public static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(93,108,130));
 
     static Theme() {
+        using (var stream = typeof(Theme).Assembly.GetManifestResourceStream("tayama.ico")) {
+            var frames = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
+            AppIcon = frames[frames.Count - 1];
+        }
         using (var stream = typeof(Theme).Assembly.GetManifestResourceStream("theme"))
             styles = (ResourceDictionary)System.Windows.Markup.XamlReader.Load(stream);
     }
