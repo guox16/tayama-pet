@@ -206,8 +206,10 @@ sealed class ScreenshotTools {
         if (capture != null) { capture.Activate(); return; }
         try {
             var bounds = Forms.SystemInformation.VirtualScreen;
+            var work = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+            work.Offset(-bounds.Left, -bounds.Top);
             var screen = Snapshot(bounds);
-            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText) { Owner = pet };
+            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, work) { Owner = pet };
             capture.Closed += delegate { capture = null; };
             Place(capture, screen, bounds.Left, bounds.Top);
             capture.Activate();
@@ -305,7 +307,8 @@ sealed partial class CaptureWindow : Window {
     readonly TextBlock label = new TextBlock { Foreground = Brushes.White, FontSize = 13 };
     readonly Border badge;
     readonly string instructions;
-    readonly SolidColorBrush shade = new SolidColorBrush(Color.FromArgb(145,10,17,30));
+    readonly SolidColorBrush shade = new SolidColorBrush(Color.FromArgb(128,10,17,30));
+    Rect workArea = Rect.Empty;
     readonly List<FrameworkElement> handles = new List<FrameworkElement>();
     readonly Annotations marks = new Annotations();
     readonly Dictionary<Annotations.Tool, Button> tools = new Dictionary<Annotations.Tool, Button>();
@@ -316,7 +319,8 @@ sealed partial class CaptureWindow : Window {
     // -1 starts a selection, 4 moves it, other values index the 3 by 3 handle grid.
     int drag = -1;
 
-    public CaptureWindow(BitmapSource image, Action<BitmapSource,int,int> onPin, string pinKey) {
+    public CaptureWindow(BitmapSource image, Action<BitmapSource,int,int> onPin, string pinKey,
+                         Drawing.Rectangle? initialArea = null) {
         instructions = "拖动框选   ·   Enter 复制   ·   " + pinKey + " 贴图   ·   Esc 取消";
         screen = image;
         pin = onPin;
@@ -343,7 +347,7 @@ sealed partial class CaptureWindow : Window {
             Fill = shade, IsHitTestVisible = false
         });
         canvas.Children.Add(new System.Windows.Shapes.Path {
-            Data = hole, Stroke = Theme.Blue, StrokeThickness = 2, IsHitTestVisible = false
+            Data = hole, Stroke = Theme.Blue, StrokeThickness = 4, IsHitTestVisible = false
         });
         for (int i = 0; i < 9; i++) {
             if (i == 4) continue;
@@ -369,8 +373,6 @@ sealed partial class CaptureWindow : Window {
         canvas.Children.Add(toolbar);
         canvas.Children.Add(side);
         AddButton(side, Theme.Expand, "全选屏幕", () => ShowSelection(new Rect(RenderSize), true));
-        AddButton(side, Theme.Shade, "切换遮罩深浅", () => shade.Color =
-            Color.FromArgb((byte)(shade.Color.A == 145 ? 72 : 145),10,17,30));
         AddButton(side, Theme.Reset, "重新框选", Reset);
         AddTool(Annotations.Tool.Box, Theme.Box, "矩形框");
         AddTool(Annotations.Tool.Pen, Theme.Pencil, "画笔");
@@ -385,7 +387,15 @@ sealed partial class CaptureWindow : Window {
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
         AddButton(bar, Theme.Close, "取消  Esc", Close);
         AddButton(bar, Theme.Copy, "复制  Enter", () => Finish(false));
-        Loaded += delegate { Reset(); };
+        Loaded += delegate {
+            Reset();
+            if (!initialArea.HasValue) return;
+            var area = initialArea.Value;
+            double sx = ActualWidth / screen.PixelWidth, sy = ActualHeight / screen.PixelHeight;
+            workArea = new Rect(new Point(area.Left * sx, area.Top * sy),
+                                new Point(area.Right * sx, area.Bottom * sy));
+            ShowSelection(workArea, true);
+        };
         canvas.MouseLeftButtonDown += (s,e) => {
             if (toolbar.IsMouseOver || side.IsMouseOver || editor.IsMouseOver) return;
             start = e.GetPosition(canvas);
@@ -410,7 +420,10 @@ sealed partial class CaptureWindow : Window {
             else if (canvas.IsMouseCaptured) SelectTo(pos);
             else if (tool == Annotations.Tool.Text && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.IBeam;
             else if (tool != Annotations.Tool.None && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.Cross;
-            else canvas.Cursor = CursorFor(Hit(pos));
+            else {
+                int hit = Hit(pos);
+                canvas.Cursor = CursorFor(QuickCrop && hit == 4 ? -1 : hit);
+            }
         };
         canvas.MouseLeftButtonUp += (s,e) => {
             if (!canvas.IsMouseCaptured) return;
@@ -637,6 +650,10 @@ sealed partial class CaptureWindow : Window {
         return button;
     }
 
+    bool QuickCrop {
+        get { return !workArea.IsEmpty && hole.Rect == workArea && !marks.CanUndo; }
+    }
+
     int Hit(Point pos) {
         var r = hole.Rect;
         if (r.IsEmpty) return -1;
@@ -679,29 +696,42 @@ sealed partial class CaptureWindow : Window {
         var px = Pixels(r, RenderSize, screen);
         var origin = PointToScreen(new Point());
         label.Text = string.Format("{0},{1}   {2} × {3} px", (int)origin.X + px.X, (int)origin.Y + px.Y, px.Width, px.Height);
-        bool badgeBelow = r.Top < 38 && r.Height < 48;
-        Position(badge, r.Left, badgeBelow ? r.Bottom + 10 : r.Top >= 38 ? r.Top - 37 : r.Top + 9);
+        // Adjacent pixels on the virtual desktop may fall in a gap between monitors.
+        var area = !workArea.IsEmpty && workArea.Contains(r) ? workArea : new Rect(RenderSize);
+        bool badgeBelow = r.Top - area.Top < 38 && r.Height < 48;
+        badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Position(badge, Math.Min(r.Left, area.Right - badge.DesiredSize.Width),
+            badgeBelow ? r.Bottom + 10 : r.Top - area.Top >= 38 ? r.Top - 37 : r.Top + 9);
         toolbar.Visibility = side.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         if (!ready) return;
         toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double y = r.Bottom + (badgeBelow ? 43 : 10);
-        if (y + toolbar.DesiredSize.Height > ActualHeight)
-            y = r.Top > toolbar.DesiredSize.Height + 44 ? r.Top - 44 - toolbar.DesiredSize.Height : r.Bottom - toolbar.DesiredSize.Height - 10;
-        Position(toolbar, r.Right - toolbar.DesiredSize.Width, y);
+        double height = toolbar.DesiredSize.Height;
+        if (y + height > area.Bottom)
+            y = r.Top - area.Top > height + 44 ? r.Top - 44 - height : r.Bottom - height - 10;
+        Position(toolbar, Math.Max(area.Left, r.Right - toolbar.DesiredSize.Width), Math.Max(area.Top, y));
         // Keep the side buttons clear of both floating panels, even for a very narrow crop.
         double right = r.Right, left = r.Left;
-        double top = Clamp(r.Top, ActualHeight - 117);
+        side.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double sideHeight = side.DesiredSize.Height;
+        double top = Math.Min(r.Top + (r == workArea ? 10 : 0), area.Bottom - sideHeight);
         foreach (var panel in new FrameworkElement[] { badge, toolbar }) {
-            if (Canvas.GetTop(panel) + panel.DesiredSize.Height < top || Canvas.GetTop(panel) > top + 117) continue;
+            if (Canvas.GetTop(panel) + panel.DesiredSize.Height < top || Canvas.GetTop(panel) > top + sideHeight) continue;
             left = Math.Min(left, Canvas.GetLeft(panel));
             right = Math.Max(right, Canvas.GetLeft(panel) + panel.DesiredSize.Width);
         }
-        double x = right + 46 <= ActualWidth ? right + 11 : left >= 46 ? left - 45 : r.Right - 45;
-        Position(side, x, r.Top);
+        double x = right + 46 <= area.Right ? right + 11 : left - 46 >= area.Left ? left - 45 : r.Right - 45;
+        Position(side, x, top);
     }
 
     void SelectTo(Point end) {
         end = new Point(Clamp(end.X, ActualWidth), Clamp(end.Y, ActualHeight));
+        // Keep the default area for clicks and double-clicks, but allow a fresh drag immediately.
+        if (drag == 4 && QuickCrop) {
+            if (Math.Abs(end.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(end.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            drag = -1;
+        }
         if (drag < 0) { ShowSelection(new Rect(start, end), false); return; }
         var r = original;
         Vector delta = end - start;

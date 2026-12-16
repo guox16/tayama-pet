@@ -20,7 +20,6 @@ static class Theme {
     public const string Close = "M5,5 L19,19 M5,19 L19,5";
     public const string Expand = "M3,10 V3 H10 M14,3 H21 V10 M21,14 V21 H14 M10,21 H3 V14";
     public const string Reset = "M3,4 V10 H9 M3,10 A9,9 0 1 1 4,17";
-    public const string Shade = "M12,2 A10,10 0 1 1 11.99,2 M12,2 V22 M12,7 H20 M12,12 H22 M12,17 H20";
     public const string Copy = "M9,8 H19 Q21,8 21,10 V19 Q21,21 19,21 H9 Q7,21 7,19 V10 Q7,8 9,8 Z M3,16 V5 Q3,3 5,3 H16";
     public const string Save = "M12,2 V15 M6,9 L12,15 18,9 M3,15 V21 H21 V15";
     public const string Box = "M3,4 H21 V20 H3 Z";
