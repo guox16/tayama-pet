@@ -2,20 +2,28 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 static class Theme {
     static readonly ResourceDictionary styles;
+    public static readonly BitmapFrame AppIcon;
     public static readonly Brush Blue = new SolidColorBrush(Color.FromRgb(8,120,243));
     public static readonly Brush Dark = new SolidColorBrush(Color.FromArgb(230,16,22,32));
     public static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(93,108,130));
 
     static Theme() {
+        using (var stream = typeof(Theme).Assembly.GetManifestResourceStream("tayama.ico")) {
+            var frames = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
+            AppIcon = frames[frames.Count - 1];
+        }
         using (var stream = typeof(Theme).Assembly.GetManifestResourceStream("theme"))
             styles = (ResourceDictionary)System.Windows.Markup.XamlReader.Load(stream);
     }
     public static Style Style(string name) { return (Style)styles[name]; }
 
+    public const string ScanText = "M8,3 H3 V8 M16,3 H21 V8 M3,16 V21 H8 M16,21 H21 V16 M8,8 H16 M12,8 V16 M10,16 H14";
+    public const string Translate = "M2,6 H15 M8,3 V6 M12,6 Q10,14 3,17 M5,9 Q7,13 11,15 M12,21 L17,9 L22,21 M14,17 H20";
     public const string Pin = "M14,2 L22,10 18,10 13,15 13,20 4,11 9,11 14,6 Z M8,16 L2,22";
     public const string Close = "M5,5 L19,19 M5,19 L19,5";
     public const string Expand = "M3,10 V3 H10 M14,3 H21 V10 M21,14 V21 H14 M10,21 H3 V14";

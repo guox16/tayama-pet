@@ -69,6 +69,62 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="TextAction" TargetType="Button">
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Foreground" Value="#4D6078"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="Padding" Value="10,0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="face" CornerRadius="8" Padding="{TemplateBinding Padding}"
+                  Background="{TemplateBinding Background}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="face" Property="Background" Value="#DAEAFF"/>
+              <Setter Property="Foreground" Value="#075EBB"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="face" Property="Background" Value="#E4EFFF"/>
+              <Setter Property="Foreground" Value="#075EBB"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="face" Property="Background" Value="#CEE3FD"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="face" Property="Opacity" Value=".45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="PrimaryAction" TargetType="Button" BasedOn="{StaticResource Action}">
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="Background" Value="#096DE0"/>
+    <Setter Property="Height" Value="38"/>
+    <Setter Property="MinWidth" Value="116"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Style.Triggers>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="TextPane" TargetType="Border">
+    <Setter Property="BorderBrush" Value="#DFE6EE"/>
+    <Setter Property="Background" Value="White"/>
+    <Setter Property="CornerRadius" Value="12"/>
+    <Setter Property="Padding" Value="18,10,12,14"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Style.Triggers>
+      <Trigger Property="IsKeyboardFocusWithin" Value="True">
+        <Setter Property="BorderBrush" Value="#6FA9EF"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
   <Style x:Key="KeyField" TargetType="TextBox">
     <Setter Property="Template">
       <Setter.Value>
