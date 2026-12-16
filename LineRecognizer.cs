@@ -2,12 +2,61 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.AI.MachineLearning;
 using Windows.Media.Ocr;
 using Windows.Storage.Streams;
+
+// Use the original line boxes, before padding for recognition.
+sealed class OcrParagraphs {
+    readonly StringBuilder text = new StringBuilder();
+    Rect previous;
+    string last;
+    static readonly Regex structured = new Regex(@"^(?:[-*•·●]|\d+[.)、])\s*|[{}=;]|://");
+
+    public static Rect Bounds(OcrLine line) {
+        var row = Rect.Empty;
+        foreach (var word in line.Words) {
+            var box = word.BoundingRect;
+            row.Union(new Rect(box.X, box.Y, box.Width, box.Height));
+        }
+        return row;
+    }
+
+    public void Add(Rect row, string line) {
+        line = line.Trim();
+        if (line.Length == 0) return;
+        if (last != null) text.Append(Separator(row, line));
+        text.Append(line);
+        previous = row;
+        last = line;
+    }
+
+    string Separator(Rect row, string line) {
+        string newline = Environment.NewLine;
+        if (row.IsEmpty || previous.IsEmpty) return newline;
+        double height = Math.Max(previous.Height, row.Height);
+        double gap = row.Top - previous.Bottom;
+        if (gap >= height) return newline + newline;
+        if (gap < -height * .15 || Math.Abs(row.Left - previous.Left) > height * .65 ||
+            Math.Min(previous.Height, row.Height) < height * .7 ||
+            previous.Width < height * 8 || structured.IsMatch(last) || structured.IsMatch(line))
+            return newline;
+
+        char end = last[last.Length - 1], start = line[0];
+        if ("。！？.!?：:；".IndexOf(end) >= 0) return newline;
+        bool chinese = Regex.IsMatch(last, @"[\u3400-\u9fff]");
+        if (!chinese && !Char.IsLower(start) && ",，-".IndexOf(end) < 0) return newline;
+        if (end == '-' || "，、（".IndexOf(end) >= 0 || "，。！？、）".IndexOf(start) >= 0 ||
+            (end >= 0x3400 && start >= 0x3400)) return "";
+        return " ";
+    }
+
+    public override string ToString() { return text.ToString(); }
+}
 
 // PP-OCRv4 recognition runs locally on the text lines located by Windows OCR.
 sealed class LineRecognizer {
@@ -43,11 +92,7 @@ sealed class LineRecognizer {
             lock (reader) {
                 var rows = new List<Rect>();
                 foreach (var line in layout.Lines) {
-                    var row = Rect.Empty;
-                    foreach (var word in line.Words) {
-                        var box = word.BoundingRect;
-                        row.Union(new Rect(box.X, box.Y, box.Width, box.Height));
-                    }
+                    var row = OcrParagraphs.Bounds(line);
                     if (row.IsEmpty) continue;
                     if (rows.Count > 0) {
                         var prev = rows[rows.Count - 1];
@@ -60,7 +105,7 @@ sealed class LineRecognizer {
                     }
                     rows.Add(row);
                 }
-                var text = new StringBuilder();
+                var text = new OcrParagraphs();
                 foreach (var row in rows) {
                     var bounds = row;
                     bounds.Inflate(row.Height * .35, row.Height * .17);
@@ -68,9 +113,9 @@ sealed class LineRecognizer {
                     var line = reader.Recognize(new CroppedBitmap(image, new Int32Rect((int)bounds.X, (int)bounds.Y,
                         (int)bounds.Width, (int)bounds.Height)));
                     if (String.IsNullOrEmpty(line)) return null;
-                    text.AppendLine(line);
+                    text.Add(row, line);
                 }
-                return text.ToString().Trim();
+                return text.ToString();
             }
         } catch (Exception ex) {
             System.Diagnostics.Debug.WriteLine(ex);

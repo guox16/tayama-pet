@@ -55,10 +55,10 @@ static class LocalOcr {
             var result = await pending.Task;
             string enhanced = LineRecognizer.TryRead(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4), result);
             if (!String.IsNullOrWhiteSpace(enhanced)) return enhanced;
-            var text = new StringBuilder();
+            var text = new OcrParagraphs();
             foreach (var line in result.Lines)
-                text.AppendLine(Regex.Replace(line.Text, @"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", ""));
-            return text.ToString().Trim();
+                text.Add(OcrParagraphs.Bounds(line), Regex.Replace(line.Text, @"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", ""));
+            return text.ToString();
         }
     }
 }
