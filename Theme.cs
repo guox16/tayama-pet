@@ -33,6 +33,7 @@ static class Theme {
     public const string Pause = "M6,4 H9 V20 H6 Z M15,4 H18 V20 H15 Z";
     public const string Play = "M6,3 L20,12 6,21 Z";
     public const string Swap = "M3,7 H21 L16,2 M21,17 H3 L8,22";
+    public const string Smoke = "M2,15 H18 V19 H2 Z M7,15 V19 M21,15 V19 M17,11 C17,7 12,10 12,5 M21,11 C21,5 16,8 16,3";
     public const string Exit = "M10,3 H4 V21 H10 M9,12 H22 M17,7 L22,12 17,17";
     public const string Capture = "M8,3 H3 V8 M16,3 H21 V8 M21,16 V21 H16 M8,21 H3 V16 M7,7 H17 V17 H7 Z";
     public const string Clear = "M3,16 V3 H16 M7,7 H21 V21 H7 Z M11,11 L17,17 M17,11 L11,17";

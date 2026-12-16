@@ -51,7 +51,7 @@ sealed class ScreenshotTools {
             settings.Click += delegate { EditKeys(); };
             pet.ContextMenu.Items.Insert(index++, settings);
             pet.ContextMenu.Items.Insert(index, new Separator());
-            Theme.Menu(pet.ContextMenu, Theme.Swap, Theme.Pause, Theme.Capture, Theme.Pin, Theme.Clear, Theme.Keys, Theme.Exit);
+            Theme.Menu(pet.ContextMenu, Theme.Swap, Theme.Smoke, Theme.Pause, Theme.Capture, Theme.Pin, Theme.Clear, Theme.Keys, Theme.Exit);
             try {
                 if (System.IO.File.Exists(config)) {
                     var saved = System.IO.File.ReadAllLines(config);
