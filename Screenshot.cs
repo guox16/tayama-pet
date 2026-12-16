@@ -291,7 +291,17 @@ sealed class CaptureWindow : Window {
     readonly RectangleGeometry hole = new RectangleGeometry();
     readonly StackPanel bar = new StackPanel { Orientation = Orientation.Horizontal };
     readonly StackPanel side = new StackPanel { Cursor = Cursors.Arrow };
-    readonly Border toolbar;
+    readonly StackPanel toolbar = new StackPanel { Cursor = Cursors.Arrow };
+    readonly StackPanel options = new StackPanel { Orientation = Orientation.Horizontal };
+    readonly Border arrowOptions = OptionGroup();
+    readonly Border styleBar;
+    readonly TextBlock sizeText = new TextBlock { Width = 26, TextAlignment = TextAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Foreground = Theme.Dark };
+    readonly Dictionary<Annotations.Tool, Annotations.InkStyle> styles =
+        new Dictionary<Annotations.Tool, Annotations.InkStyle>();
+    readonly List<Border> swatches = new List<Border>();
+    Button smaller, larger;
+    readonly Border customColor = new Border { CornerRadius = new CornerRadius(5) };
     readonly TextBlock label = new TextBlock { Foreground = Brushes.White, FontSize = 13 };
     readonly Border badge;
     readonly string instructions;
@@ -345,8 +355,14 @@ sealed class CaptureWindow : Window {
         badge = new Border { Child = label, Background = Theme.Dark, CornerRadius = new CornerRadius(13),
             Padding = new Thickness(10,4,10,4), IsHitTestVisible = false };
         canvas.Children.Add(badge);
-        toolbar = Theme.Panel(bar, 11, 4);
-        toolbar.Cursor = Cursors.Arrow;
+        toolbar.Children.Add(Theme.Panel(bar, 11, 4));
+        styleBar = Theme.Panel(new StackPanel { Orientation = Orientation.Horizontal,
+            Children = { arrowOptions, options } }, 11, 4);
+        styleBar.HorizontalAlignment = HorizontalAlignment.Left;
+        styleBar.Margin = new Thickness(0,5,0,0);
+        styleBar.Visibility = Visibility.Collapsed;
+        toolbar.Children.Add(styleBar);
+        BuildStyleBar();
         canvas.Children.Add(toolbar);
         canvas.Children.Add(side);
         AddButton(side, Theme.Expand, "全选屏幕", () => ShowSelection(new Rect(RenderSize), true));
@@ -430,22 +446,39 @@ sealed class CaptureWindow : Window {
     }
 
     void AddTool(Annotations.Tool mode, string icon, string tip) {
+        styles[mode] = new Annotations.InkStyle { Size = mode == Annotations.Tool.Number ? 16 : 3 };
         tools[mode] = AddButton(bar, icon, tip + "（再次点击退出）", () =>
             Choose(tool == mode ? Annotations.Tool.None : mode));
     }
 
+    static Border OptionGroup() {
+        return new Border {
+            CornerRadius = new CornerRadius(7), Padding = new Thickness(2,0,2,0),
+            Background = new SolidColorBrush(Color.FromRgb(237,240,244)),
+            Child = new StackPanel { Orientation = Orientation.Horizontal }
+        };
+    }
+
     void AddLineTool() {
         AddTool(Annotations.Tool.Line, Theme.Line, "直线 · 按住 Shift 锁定方向");
-        var main = tools[Annotations.Tool.Line];
+        var preview = new System.Windows.Shapes.Path { Width = 36, Height = 18,
+            StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round, Data = Geometry.Parse("M2,9 H32") };
+        var foreground = new System.Windows.Data.Binding { Source = preview, Path = new PropertyPath(Control.ForegroundProperty) };
+        preview.SetBinding(System.Windows.Shapes.Path.StrokeProperty, foreground);
         var menu = new ContextMenu();
         var names = new[] { "无箭头", "终点箭头", "起点箭头", "双向箭头" };
         var icons = new[] { Theme.Line, Theme.Line + Theme.ArrowEnd, Theme.Line + Theme.ArrowStart,
             Theme.Line + Theme.ArrowStart + Theme.ArrowEnd, "M3,19 L19,3 M9,5 L20,2 17,13 Z M13,6 L16,9" };
         Action<Annotations.Arrow> select = style => {
             marks.Arrows = style;
-            main.Content = Theme.Icon(icons[(int)style], 19);
-            main.ToolTip = names[(int)style] + " · 按住 Shift 锁定方向";
-            Choose(Annotations.Tool.Line);
+            string path = "M2,9 H32";
+            string close = marks.Filled ? " Z" : "";
+            if ((style & Annotations.Arrow.Start) != 0) path += " M10,4 L2,9 10,14" + close;
+            if ((style & Annotations.Arrow.End) != 0) path += " M24,4 L32,9 24,14" + close;
+            preview.Data = Geometry.Parse(path);
+            if (marks.Filled) preview.SetBinding(System.Windows.Shapes.Path.FillProperty, foreground);
+            else preview.Fill = null;
         };
         for (int i = 0; i < names.Length; i++) {
             var style = (Annotations.Arrow)i;
@@ -461,23 +494,101 @@ sealed class CaptureWindow : Window {
         };
         menu.Items.Add(filled);
         Theme.Menu(menu, icons);
-        menu.PlacementTarget = main;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        var dropdown = AddButton(bar, Theme.Chevron, "箭头样式", () => {
+        var dropdown = AddButton((StackPanel)arrowOptions.Child, Theme.Chevron, "箭头样式", () => {
             for (int i = 0; i < names.Length; i++)
                 ((MenuItem)menu.Items[i]).InputGestureText = (int)marks.Arrows == i ? "✓" : "";
             filled.InputGestureText = marks.Filled ? "✓" : "";
             menu.IsOpen = true;
         });
-        dropdown.Width = 20;
-        dropdown.Content = Theme.Icon(Theme.Chevron, 14);
+        menu.PlacementTarget = dropdown;
+        dropdown.Width = 62;
+        dropdown.Content = new StackPanel { Orientation = Orientation.Horizontal,
+            Children = { preview, Theme.Icon(Theme.Chevron, 14) } };
+        arrowOptions.Margin = new Thickness(0,0,5,0);
     }
 
     void Choose(Annotations.Tool mode) {
         tool = mode;
+        arrowOptions.Visibility = mode == Annotations.Tool.Line ? Visibility.Visible : Visibility.Collapsed;
+        styleBar.Visibility = mode == Annotations.Tool.None ? Visibility.Collapsed : Visibility.Visible;
+        if (mode != Annotations.Tool.None) {
+            marks.StyleChoice = styles[mode];
+            RefreshStyle();
+        }
         foreach (var pair in tools) {
             pair.Value.Background = pair.Key == mode ? Theme.Blue : Brushes.Transparent;
             pair.Value.Foreground = pair.Key == mode ? Brushes.White : Theme.Dark;
+        }
+        if (!hole.Rect.IsEmpty) ShowSelection(hole.Rect, true);
+    }
+
+    void BuildStyleBar() {
+        var sizeGroup = OptionGroup();
+        options.Children.Add(sizeGroup);
+        var controls = (StackPanel)sizeGroup.Child;
+        smaller = AddButton(controls, "M5,12 H19", "减小", () => AdjustSize(-1));
+        controls.Children.Add(sizeText);
+        larger = AddButton(controls, "M5,12 H19 M12,5 V19", "增大", () => AdjustSize(1));
+        smaller.Width = larger.Width = 26;
+        options.MouseWheel += (s,e) => { AdjustSize(Math.Sign(e.Delta)); e.Handled = true; };
+        options.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(6,0,6,0) });
+        var colors = new[] { "#EB313E", "#FFBC22", "#13A566", "#1178ED", "#15181E", "#FFFFFF" };
+        var names = new[] { "红色", "黄色", "绿色", "蓝色", "黑色", "白色" };
+        for (int i = 0; i < colors.Length; i++) {
+            var color = (Color)ColorConverter.ConvertFromString(colors[i]);
+            var ring = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(2), Padding = new Thickness(2), Tag = color,
+                Child = new Border { Background = new SolidColorBrush(color), CornerRadius = new CornerRadius(5),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(35,0,0,0)), BorderThickness = new Thickness(1) } };
+            swatches.Add(ring);
+            var button = new Button { Content = ring, Width = 29, Height = 30, Background = Brushes.Transparent,
+                Focusable = false, Style = Theme.Style("Action"), ToolTip = names[i] };
+            button.Click += delegate { marks.StyleChoice.Color = color; RefreshStyle(); };
+            options.Children.Add(button);
+        }
+        var custom = AddButton(options, "M5,12 H19 M12,5 V19", "自定义颜色", PickColor);
+        custom.Width = 30;
+        custom.Content = new Border { Width = 22, Height = 22, Padding = new Thickness(2),
+            CornerRadius = new CornerRadius(7), Background = new LinearGradientBrush {
+                GradientStops = { new GradientStop(Colors.DeepPink,0), new GradientStop(Colors.Gold,.3),
+                    new GradientStop(Colors.SpringGreen,.55), new GradientStop(Colors.DodgerBlue,.8),
+                    new GradientStop(Colors.MediumPurple,1) } },
+            Child = customColor };
+    }
+
+    void AdjustSize(int delta) {
+        var ink = marks.StyleChoice;
+        bool number = tool == Annotations.Tool.Number;
+        ink.Size = Math.Max(number ? 10 : 1, Math.Min(number ? 48 : 16, ink.Size + delta * (number ? 2 : 1)));
+        RefreshStyle();
+    }
+
+    void RefreshStyle() {
+        var ink = marks.StyleChoice;
+        bool number = tool == Annotations.Tool.Number;
+        sizeText.Text = ink.Size.ToString();
+        sizeText.ToolTip = number ? "标签大小" : "线条粗细";
+        smaller.IsEnabled = ink.Size > (number ? 10 : 1);
+        larger.IsEnabled = ink.Size < (number ? 48 : 16);
+        smaller.Opacity = smaller.IsEnabled ? 1 : .3;
+        larger.Opacity = larger.IsEnabled ? 1 : .3;
+        foreach (var ring in swatches)
+            ring.BorderBrush = (Color)ring.Tag == ink.Color ? Theme.Blue : Brushes.Transparent;
+        customColor.Background = new SolidColorBrush(ink.Color);
+    }
+
+    sealed class DialogOwner : Forms.IWin32Window {
+        public IntPtr Handle { get; set; }
+    }
+
+    void PickColor() {
+        var ink = marks.StyleChoice;
+        using (var dialog = new Forms.ColorDialog { FullOpen = true,
+            Color = Drawing.Color.FromArgb(ink.Color.R, ink.Color.G, ink.Color.B) }) {
+            if (dialog.ShowDialog(new DialogOwner { Handle = new WindowInteropHelper(this).Handle }) != Forms.DialogResult.OK) return;
+            ink.Color = Color.FromRgb(dialog.Color.R, dialog.Color.G, dialog.Color.B);
+            RefreshStyle();
         }
     }
 
@@ -555,12 +666,12 @@ sealed class CaptureWindow : Window {
         toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double y = r.Bottom + (badgeBelow ? 43 : 10);
         if (y + toolbar.DesiredSize.Height > ActualHeight)
-            y = r.Top > 92 ? r.Top - 44 - toolbar.DesiredSize.Height : r.Bottom - toolbar.DesiredSize.Height - 10;
+            y = r.Top > toolbar.DesiredSize.Height + 44 ? r.Top - 44 - toolbar.DesiredSize.Height : r.Bottom - toolbar.DesiredSize.Height - 10;
         Position(toolbar, r.Right - toolbar.DesiredSize.Width, y);
         // Keep the side buttons clear of both floating panels, even for a very narrow crop.
         double right = r.Right, left = r.Left;
         double top = Clamp(r.Top, ActualHeight - 117);
-        foreach (var panel in new[] { badge, toolbar }) {
+        foreach (var panel in new FrameworkElement[] { badge, toolbar }) {
             if (Canvas.GetTop(panel) + panel.DesiredSize.Height < top || Canvas.GetTop(panel) > top + 117) continue;
             left = Math.Min(left, Canvas.GetLeft(panel));
             right = Math.Max(right, Canvas.GetLeft(panel) + panel.DesiredSize.Width);
@@ -632,7 +743,14 @@ sealed class Annotations : FrameworkElement {
     GeometryDrawing straight;
     readonly DrawingGroup drawings = new DrawingGroup();
     readonly Stack<Tool> history = new Stack<Tool>();
-    readonly Brush red = new SolidColorBrush(Color.FromRgb(235,49,62));
+    public sealed class InkStyle {
+        public int Size = 3;
+        public Color Color = System.Windows.Media.Color.FromRgb(235,49,62);
+        public Color TextColor {
+            get { return Color.R * .299 + Color.G * .587 + Color.B * .114 > 155 ? Colors.Black : Colors.White; }
+        }
+    }
+    public InkStyle StyleChoice = new InkStyle();
     Point anchor;
     RectangleGeometry box;
     PolyLineSegment line;
@@ -648,21 +766,29 @@ sealed class Annotations : FrameworkElement {
         anchor = p;
         Drawing = true;
         history.Push(tool);
-        var pen = new Pen(red, 3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
+        var ink = new SolidColorBrush(StyleChoice.Color);
+        var pen = new Pen(ink, StyleChoice.Size) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round };
         if (tool == Tool.Number) {
+            var foreground = new SolidColorBrush(StyleChoice.TextColor);
             var text = new FormattedText((++number).ToString(), System.Globalization.CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, new Typeface("Segoe UI Bold"), 16, Brushes.White,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI Bold"), StyleChoice.Size, foreground,
                 VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            // Center the visible digits, excluding the font's line spacing and side bearings.
+            var digits = text.BuildGeometry(new Point());
+            var bounds = digits.Bounds;
             var badge = new DrawingGroup();
             using (var dc = badge.Open()) {
-                double radius = Math.Max(13, text.Width / 2 + 5);
-                dc.DrawEllipse(red, new Pen(Brushes.White, 1.5), p, radius, radius);
-                dc.DrawText(text, new Point(p.X - text.Width / 2, p.Y - text.Height / 2));
+                double radius = Math.Max(StyleChoice.Size * .81, text.Width / 2 + StyleChoice.Size * .3);
+                dc.DrawEllipse(ink, new Pen(StyleChoice.TextColor == Colors.Black ? Brushes.DimGray : Brushes.White, 1.5), p, radius, radius);
+                dc.PushTransform(new TranslateTransform(p.X - bounds.X - bounds.Width / 2,
+                    p.Y - bounds.Y - bounds.Height / 2));
+                dc.DrawGeometry(foreground, null, digits);
+                dc.Pop();
             }
             drawings.Children.Add(badge);
         } else if (tool == Tool.Line) {
-            straight = new GeometryDrawing(Filled ? red : null, pen, Geometry.Empty);
+            straight = new GeometryDrawing(Filled ? ink : null, pen, Geometry.Empty);
             drawings.Children.Add(straight);
         } else if (tool == Tool.Box) {
             box = new RectangleGeometry(new Rect(p,p));
@@ -696,7 +822,7 @@ sealed class Annotations : FrameworkElement {
         using (var dc = shape.Open()) {
             dc.BeginFigure(anchor, false, false);
             dc.LineTo(end, true, false);
-            Vector head = direction * Math.Min(13, length * (Arrows == Arrow.Both ? .4 : .7));
+            Vector head = direction * Math.Min(7 + 2 * straight.Pen.Thickness, length * (Arrows == Arrow.Both ? .4 : .7));
             if ((Arrows & Arrow.Start) != 0) DrawHead(dc, anchor, -head);
             if ((Arrows & Arrow.End) != 0) DrawHead(dc, end, head);
         }
@@ -714,8 +840,11 @@ sealed class Annotations : FrameworkElement {
         if (straight != null && straight.Geometry.IsEmpty()) Undo();
         straight = null;
         if (box != null && (box.Rect.Width < 1 || box.Rect.Height < 1)) Undo();
-        if (line != null && line.Points.Count == 1)
-            drawings.Children[Count - 1] = new GeometryDrawing(red, null, new EllipseGeometry(anchor, 1.5, 1.5));
+        if (line != null && line.Points.Count == 1) {
+            var pen = ((GeometryDrawing)drawings.Children[Count - 1]).Pen;
+            drawings.Children[Count - 1] = new GeometryDrawing(pen.Brush, null,
+                new EllipseGeometry(anchor, pen.Thickness / 2, pen.Thickness / 2));
+        }
         box = null;
         line = null;
         Drawing = false;
