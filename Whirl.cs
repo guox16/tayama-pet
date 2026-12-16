@@ -50,6 +50,8 @@ partial class Idle {
         if(turning)return;
         fromWork=working;started=clock.Elapsed.TotalSeconds;
         turning=true;change.IsEnabled=false;
+        smokeStart=null;
+        UpdateSmokeAction();
         if(paused)Turn(started+Duration+.01);
         else {timer.Interval=TimeSpan.FromMilliseconds(16);Turn(started);}
     }
@@ -59,6 +61,7 @@ partial class Idle {
         if(p<.04 || p>.96)Frame(time,false,RestIndex(p));
         if(p>=1){
             timer.Interval=TimeSpan.FromMilliseconds(32);turning=false;
+            UpdateSmokeAction();
             if(sprite.Source!=idleImage)sprite.Source=idleImage;
             nextBlink=Math.Max(nextBlink,time+.4);reopen=0;
             change.Header=working?"切换到田山 · 下班":"切换到山田 · 上班";
