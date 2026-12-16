@@ -125,6 +125,7 @@ partial class Idle : Window {
             if(paused){clock.Stop();timer.Stop();if(!turning)Frame(clock.Elapsed.TotalSeconds,false);}
             else{clock.Start();timer.Start();}
             pause.Header=paused?"继续动效":"暂停动效";
+            pause.Icon=Theme.Icon(paused?Theme.Play:Theme.Pause);
         };
         var quit=new MenuItem{Header="退出"};
         quit.Click+=delegate{Close();};
@@ -170,6 +171,7 @@ partial class Idle : Window {
                 }
             };pet.Loaded+=delegate{test.Start();};
         }
+        else new ScreenshotTools(pet);
         app.Run(pet);
     }
     // Combine indexed frames with one shared palette and explicit GIF timing.
