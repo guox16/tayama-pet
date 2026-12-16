@@ -206,10 +206,9 @@ sealed class ScreenshotTools {
         if (capture != null) { capture.Activate(); return; }
         try {
             var bounds = Forms.SystemInformation.VirtualScreen;
-            var work = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-            work.Offset(-bounds.Left, -bounds.Top);
+            var targets = new SelectionMap(bounds,source.Handle);
             var screen = Snapshot(bounds);
-            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, work) { Owner = pet };
+            capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, targets) { Owner = pet };
             capture.Closed += delegate { capture = null; };
             Place(capture, screen, bounds.Left, bounds.Top);
             capture.Activate();
@@ -306,7 +305,6 @@ sealed partial class CaptureWindow : Window {
     readonly Border customColor = new Border { CornerRadius = new CornerRadius(5) };
     readonly TextBlock label = new TextBlock { Foreground = Brushes.White, FontSize = 13 };
     readonly Border badge;
-    readonly string instructions;
     readonly SolidColorBrush shade = new SolidColorBrush(Color.FromArgb(128,10,17,30));
     Rect workArea = Rect.Empty;
     readonly List<FrameworkElement> handles = new List<FrameworkElement>();
@@ -316,12 +314,12 @@ sealed partial class CaptureWindow : Window {
     Annotations.Tool tool;
     Point start;
     Rect original;
-    // -1 starts a selection, 4 moves it, other values index the 3 by 3 handle grid.
+    // -2 waits for a click or drag, -1 crops, 4 moves, others resize.
     int drag = -1;
 
     public CaptureWindow(BitmapSource image, Action<BitmapSource,int,int> onPin, string pinKey,
-                         Drawing.Rectangle? initialArea = null) {
-        instructions = "拖动框选   ·   Enter 复制   ·   " + pinKey + " 贴图   ·   Esc 取消";
+                         SelectionMap targets = null) {
+        map = targets;
         screen = image;
         pin = onPin;
         WindowStyle = WindowStyle.None;
@@ -387,18 +385,18 @@ sealed partial class CaptureWindow : Window {
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
         AddButton(bar, Theme.Close, "取消  Esc", Close);
         AddButton(bar, Theme.Copy, "复制  Enter", () => Finish(false));
-        Loaded += delegate {
-            Reset();
-            if (!initialArea.HasValue) return;
-            var area = initialArea.Value;
-            double sx = ActualWidth / screen.PixelWidth, sy = ActualHeight / screen.PixelHeight;
-            workArea = new Rect(new Point(area.Left * sx, area.Top * sy),
-                                new Point(area.Right * sx, area.Bottom * sy));
-            ShowSelection(workArea, true);
-        };
+        Loaded += delegate { Reset(); };
         canvas.MouseLeftButtonDown += (s,e) => {
             if (toolbar.IsMouseOver || side.IsMouseOver || editor.IsMouseOver) return;
             start = e.GetPosition(canvas);
+            if (recommending) {
+                Recommend(start);
+                if (!canvas.CaptureMouse()) return;
+                recommending = false;
+                original = hole.Rect;
+                drag = -2;
+                return;
+            }
             original = hole.Rect;
             if (HandleTextClick(start, e.ClickCount)) return;
             drag = Hit(start);
@@ -407,8 +405,8 @@ sealed partial class CaptureWindow : Window {
                 return;
             }
             if (drag < 0) {
-                if (tool != Annotations.Tool.None) { Choose(Annotations.Tool.None); return; }
-                Reset();
+                if (tool != Annotations.Tool.None) Choose(Annotations.Tool.None);
+                return;
             }
             if (drag == 4 && e.ClickCount == 2) { Finish(false); return; }
             canvas.CaptureMouse();
@@ -416,14 +414,12 @@ sealed partial class CaptureWindow : Window {
         };
         canvas.MouseMove += (s,e) => {
             var pos = e.GetPosition(canvas);
+            if (recommending) { Recommend(pos); return; }
             if (marks.Drawing) marks.Update(pos, Keyboard.Modifiers == ModifierKeys.Shift);
             else if (canvas.IsMouseCaptured) SelectTo(pos);
             else if (tool == Annotations.Tool.Text && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.IBeam;
             else if (tool != Annotations.Tool.None && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.Cross;
-            else {
-                int hit = Hit(pos);
-                canvas.Cursor = CursorFor(QuickCrop && hit == 4 ? -1 : hit);
-            }
+            else canvas.Cursor = CursorFor(Hit(pos));
         };
         canvas.MouseLeftButtonUp += (s,e) => {
             if (!canvas.IsMouseCaptured) return;
@@ -436,7 +432,7 @@ sealed partial class CaptureWindow : Window {
             }
             SelectTo(e.GetPosition(canvas));
             canvas.ReleaseMouseCapture();
-            if (hole.Rect.Width < 1 || hole.Rect.Height < 1) Reset();
+            if (hole.Rect.Width < 1 || hole.Rect.Height < 1) ShowSelection(original,true);
             else ShowSelection(hole.Rect, true);
         };
         canvas.LostMouseCapture += delegate {
@@ -463,9 +459,8 @@ sealed partial class CaptureWindow : Window {
         hole.Rect = Rect.Empty;
         toolbar.Visibility = side.Visibility = Visibility.Collapsed;
         foreach (var handle in handles) handle.Visibility = Visibility.Collapsed;
-        label.Text = instructions;
-        var pos = Mouse.GetPosition(canvas);
-        Position(badge, pos.X + 12, pos.Y + 18);
+        label.Text = "";
+        if (map != null) StartRecommendations();
     }
 
     void AddTool(Annotations.Tool mode, string icon, string tip) {
@@ -650,10 +645,6 @@ sealed partial class CaptureWindow : Window {
         return button;
     }
 
-    bool QuickCrop {
-        get { return !workArea.IsEmpty && hole.Rect == workArea && !marks.CanUndo; }
-    }
-
     int Hit(Point pos) {
         var r = hole.Rect;
         if (r.IsEmpty) return -1;
@@ -726,8 +717,8 @@ sealed partial class CaptureWindow : Window {
 
     void SelectTo(Point end) {
         end = new Point(Clamp(end.X, ActualWidth), Clamp(end.Y, ActualHeight));
-        // Keep the default area for clicks and double-clicks, but allow a fresh drag immediately.
-        if (drag == 4 && QuickCrop) {
+        // Allow small pointer jitter while confirming a recommendation.
+        if (drag == -2) {
             if (Math.Abs(end.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(end.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             drag = -1;
