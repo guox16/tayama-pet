@@ -284,7 +284,7 @@ sealed class ScreenshotTools {
     }
 }
 
-sealed class CaptureWindow : Window {
+sealed partial class CaptureWindow : Window {
     readonly BitmapSource screen;
     readonly Action<BitmapSource,int,int> pin;
     readonly Canvas canvas = new Canvas { Background = Brushes.Transparent };
@@ -355,14 +355,17 @@ sealed class CaptureWindow : Window {
         badge = new Border { Child = label, Background = Theme.Dark, CornerRadius = new CornerRadius(13),
             Padding = new Thickness(10,4,10,4), IsHitTestVisible = false };
         canvas.Children.Add(badge);
-        toolbar.Children.Add(Theme.Panel(bar, 11, 4));
+        var mainBar = Theme.Panel(bar, 11, 4);
+        mainBar.HorizontalAlignment = HorizontalAlignment.Right;
+        toolbar.Children.Add(mainBar);
         styleBar = Theme.Panel(new StackPanel { Orientation = Orientation.Horizontal,
-            Children = { arrowOptions, options } }, 11, 4);
+            Children = { arrowOptions, textOptions, options } }, 11, 4);
         styleBar.HorizontalAlignment = HorizontalAlignment.Left;
         styleBar.Margin = new Thickness(0,5,0,0);
         styleBar.Visibility = Visibility.Collapsed;
         toolbar.Children.Add(styleBar);
         BuildStyleBar();
+        BuildTextOptions();
         canvas.Children.Add(toolbar);
         canvas.Children.Add(side);
         AddButton(side, Theme.Expand, "全选屏幕", () => ShowSelection(new Rect(RenderSize), true));
@@ -372,6 +375,8 @@ sealed class CaptureWindow : Window {
         AddTool(Annotations.Tool.Box, Theme.Box, "矩形框");
         AddTool(Annotations.Tool.Pen, Theme.Pencil, "画笔");
         AddLineTool();
+        AddTool(Annotations.Tool.Text, "M4,8 V4 H20 V8 M12,4 V20 M8,20 H16", "文本");
+        styles[Annotations.Tool.Text].Size = 24;
         AddTool(Annotations.Tool.Number, Theme.Number, "顺序标签");
         undo = AddButton(bar, Theme.Undo, "撤销标注  Ctrl+Z", Undo);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
@@ -382,9 +387,10 @@ sealed class CaptureWindow : Window {
         AddButton(bar, Theme.Copy, "复制  Enter", () => Finish(false));
         Loaded += delegate { Reset(); };
         canvas.MouseLeftButtonDown += (s,e) => {
-            if (toolbar.IsMouseOver || side.IsMouseOver) return;
+            if (toolbar.IsMouseOver || side.IsMouseOver || editor.IsMouseOver) return;
             start = e.GetPosition(canvas);
             original = hole.Rect;
+            if (HandleTextClick(start, e.ClickCount)) return;
             drag = Hit(start);
             if (tool != Annotations.Tool.None && original.Contains(start)) {
                 if (canvas.CaptureMouse()) marks.Begin(tool, start);
@@ -402,6 +408,7 @@ sealed class CaptureWindow : Window {
             var pos = e.GetPosition(canvas);
             if (marks.Drawing) marks.Update(pos, Keyboard.Modifiers == ModifierKeys.Shift);
             else if (canvas.IsMouseCaptured) SelectTo(pos);
+            else if (tool == Annotations.Tool.Text && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.IBeam;
             else if (tool != Annotations.Tool.None && hole.Rect.Contains(pos)) canvas.Cursor = Cursors.Cross;
             else canvas.Cursor = CursorFor(Hit(pos));
         };
@@ -423,10 +430,12 @@ sealed class CaptureWindow : Window {
             if (marks.Drawing) { marks.End(); RefreshUndo(); }
         };
         MouseRightButtonDown += delegate {
+            if (editor.IsMouseOver) return;
             if (tool == Annotations.Tool.None) Close();
             else Choose(Annotations.Tool.None);
         };
         PreviewKeyDown += (s,e) => {
+            if (HandleTextKey(e)) return;
             if (e.Key == Key.Escape) Close();
             else if (e.Key == Key.Enter) Finish(false);
             else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) Undo();
@@ -434,6 +443,7 @@ sealed class CaptureWindow : Window {
     }
 
     void Reset() {
+        EndText(false);
         marks.Clear();
         Choose(Annotations.Tool.None);
         RefreshUndo();
@@ -509,7 +519,10 @@ sealed class CaptureWindow : Window {
     }
 
     void Choose(Annotations.Tool mode) {
+        if (mode != Annotations.Tool.Text) EndText(true);
         tool = mode;
+        textOptions.Visibility = mode == Annotations.Tool.Text ? Visibility.Visible : Visibility.Collapsed;
+        options.Children[0].Visibility = mode == Annotations.Tool.Text ? Visibility.Collapsed : Visibility.Visible;
         arrowOptions.Visibility = mode == Annotations.Tool.Line ? Visibility.Visible : Visibility.Collapsed;
         styleBar.Visibility = mode == Annotations.Tool.None ? Visibility.Collapsed : Visibility.Visible;
         if (mode != Annotations.Tool.None) {
@@ -559,6 +572,7 @@ sealed class CaptureWindow : Window {
 
     void AdjustSize(int delta) {
         var ink = marks.StyleChoice;
+        if (tool == Annotations.Tool.Text) { SetTextSize(ink.Size + delta); return; }
         bool number = tool == Annotations.Tool.Number;
         ink.Size = Math.Max(number ? 10 : 1, Math.Min(number ? 48 : 16, ink.Size + delta * (number ? 2 : 1)));
         RefreshStyle();
@@ -576,6 +590,7 @@ sealed class CaptureWindow : Window {
         foreach (var ring in swatches)
             ring.BorderBrush = (Color)ring.Tag == ink.Color ? Theme.Blue : Brushes.Transparent;
         customColor.Background = new SolidColorBrush(ink.Color);
+        if (tool == Annotations.Tool.Text) RefreshText();
     }
 
     sealed class DialogOwner : Forms.IWin32Window {
@@ -593,12 +608,17 @@ sealed class CaptureWindow : Window {
     }
 
     void RefreshUndo() {
-        undo.IsEnabled = marks.Count > 0;
+        undo.IsEnabled = marks.CanUndo || editor.IsVisible;
         undo.Opacity = undo.IsEnabled ? 1 : .3;
     }
 
     void Undo() {
         if (marks.Drawing) return;
+        if (editor.IsVisible) {
+            if (editor.CanUndo) editor.Undo();
+            else EndText(false);
+            return;
+        }
         marks.Undo();
         RefreshUndo();
     }
@@ -701,6 +721,7 @@ sealed class CaptureWindow : Window {
     }
 
     void Save() {
+        EndText(true);
         var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "PNG 图片|*.png",
             FileName = "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png" };
         if (dialog.ShowDialog(this) != true) return;
@@ -721,6 +742,7 @@ sealed class CaptureWindow : Window {
 
     public void Finish(bool asPin) {
         if (canvas.IsMouseCaptured || hole.Rect.IsEmpty) return;
+        EndText(true);
         var bounds = Pixels(hole.Rect, RenderSize, screen);
         if (bounds.Width < 1 || bounds.Height < 1) return;
         var origin = PointToScreen(new Point());
@@ -735,16 +757,20 @@ sealed class CaptureWindow : Window {
 }
 
 // Keep annotations in screen coordinates so resizing the crop never stretches a stroke.
-sealed class Annotations : FrameworkElement {
-    public enum Tool { None, Box, Pen, Number, Line }
+sealed partial class Annotations : FrameworkElement {
+    public enum Tool { None, Box, Pen, Number, Line, Text }
     [Flags] public enum Arrow { None = 0, End = 1, Start = 2, Both = Start | End }
     public Arrow Arrows { get; set; }
     public bool Filled { get; set; }
     GeometryDrawing straight;
     readonly DrawingGroup drawings = new DrawingGroup();
-    readonly Stack<Tool> history = new Stack<Tool>();
+    readonly Stack<Action> history = new Stack<Action>();
+    public bool CanUndo { get { return history.Count > 0; } }
     public sealed class InkStyle {
         public int Size = 3;
+        public string Family = "微软雅黑";
+        public bool Bold, Italic;
+        public InkStyle Copy() { return (InkStyle)MemberwiseClone(); }
         public Color Color = System.Windows.Media.Color.FromRgb(235,49,62);
         public Color TextColor {
             get { return Color.R * .299 + Color.G * .587 + Color.B * .114 > 155 ? Colors.Black : Colors.White; }
@@ -756,7 +782,7 @@ sealed class Annotations : FrameworkElement {
     PolyLineSegment line;
     int number;
     public bool Drawing { get; private set; }
-    public int Count { get { return history.Count; } }
+    public int Count { get { return drawings.Children.Count; } }
 
     protected override void OnRender(DrawingContext dc) {
         dc.DrawDrawing(drawings);
@@ -765,7 +791,10 @@ sealed class Annotations : FrameworkElement {
     public void Begin(Tool tool, Point p) {
         anchor = p;
         Drawing = true;
-        history.Push(tool);
+        history.Push(delegate {
+            drawings.Children.RemoveAt(Count - 1);
+            if (tool == Tool.Number) number--;
+        });
         var ink = new SolidColorBrush(StyleChoice.Color);
         var pen = new Pen(ink, StyleChoice.Size) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round };
@@ -851,13 +880,12 @@ sealed class Annotations : FrameworkElement {
     }
 
     public void Undo() {
-        if (Count == 0) return;
-        drawings.Children.RemoveAt(Count - 1);
-        if (history.Pop() == Tool.Number) number--;
+        if (CanUndo) history.Pop()();
     }
 
     public void Clear() {
         drawings.Children.Clear();
+        texts.Clear();
         history.Clear();
         number = 0;
     }
