@@ -438,10 +438,11 @@ sealed partial class CaptureWindow : Window {
         canvas.LostMouseCapture += delegate {
             if (marks.Drawing) { marks.End(); RefreshUndo(); }
         };
-        MouseRightButtonDown += delegate {
-            if (editor.IsMouseOver) return;
-            if (tool == Annotations.Tool.None) Close();
-            else Choose(Annotations.Tool.None);
+        PreviewMouseRightButtonDown += (s,e) => {
+            e.Handled = true;
+            if (recommending) { Close(); return; }
+            if (canvas.IsMouseCaptured) canvas.ReleaseMouseCapture();
+            Reset();
         };
         PreviewKeyDown += (s,e) => {
             if (HandleTextKey(e)) return;
