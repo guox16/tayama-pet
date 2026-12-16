@@ -50,8 +50,16 @@ sealed class ScreenshotTools {
             var settings = new MenuItem { Header = "快捷键设置…" };
             settings.Click += delegate { EditKeys(); };
             pet.ContextMenu.Items.Insert(index++, settings);
+            var translation = new MenuItem { Header = "翻译 API 设置…" };
+            translation.Click += delegate {
+                editing = true;
+                try { ScreenshotText.ConfigureApi(pet); }
+                finally { editing = false; }
+            };
+            pet.ContextMenu.Items.Insert(index++, translation);
             pet.ContextMenu.Items.Insert(index, new Separator());
-            Theme.Menu(pet.ContextMenu, Theme.Swap, Theme.Smoke, Theme.Pause, Theme.Capture, Theme.Pin, Theme.Clear, Theme.Keys, Theme.Exit);
+            Theme.Menu(pet.ContextMenu, Theme.Swap, Theme.Smoke, Theme.Pause, Theme.Capture, Theme.Pin, Theme.Clear,
+                Theme.Keys, Theme.Translate, Theme.Exit);
             try {
                 if (System.IO.File.Exists(config)) {
                     var saved = System.IO.File.ReadAllLines(config);

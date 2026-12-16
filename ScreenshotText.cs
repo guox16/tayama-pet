@@ -125,144 +125,371 @@ sealed class Translation {
 }
 
 sealed class ScreenshotText : Window {
+    static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(245,248,252));
+    static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(9,103,210));
+    static readonly Brush Success = new SolidColorBrush(Color.FromRgb(28,151,113));
+    static readonly Brush Error = new SolidColorBrush(Color.FromRgb(184,62,46));
+    const string Sliders = "M3,7 H8 M14,7 H21 M3,17 H12 M18,17 H21 M8,7 A3,3 0 1 1 14,7 A3,3 0 1 1 8,7 M12,17 A3,3 0 1 1 18,17 A3,3 0 1 1 12,17";
+
     readonly TextBox source = Area(), output = Area();
-    readonly TextBlock status = new TextBlock { Foreground = Theme.Muted, TextWrapping = TextWrapping.Wrap };
-    readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+    readonly TextBlock status = Label("", 12), count = Label("", 12), language = Label("", 12);
+    readonly TextBlock hint = Label("", 14);
+    readonly Border dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
+        Margin = new Thickness(3,0,8,0) };
     readonly Button translate, settings;
     readonly Grid body = new Grid();
+    readonly Border original, translated;
+    readonly ProgressBar progress = new ProgressBar { Height = 2, IsIndeterminate = true,
+        Foreground = Theme.Blue, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     Translation config;
+    CancellationTokenSource request;
 
-    static TextBox Area() {
-        return new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 16,
-            Padding = new Thickness(10), BorderBrush = Brushes.LightGray, Margin = new Thickness(0,5,0,10) };
+    static TextBlock Label(string text, double size) {
+        return new TextBlock { Text = text, FontSize = size, Foreground = Theme.Muted,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     }
 
-    static Button ActionButton(Panel panel, string title, Action action) {
-        var button = new Button { Content = title, Padding = new Thickness(12,5,12,5), Margin = new Thickness(6,0,0,0) };
+    static TextBox Area() {
+        var area = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 16, IsReadOnly = true,
+            BorderThickness = new Thickness(0), Padding = new Thickness(0,0,6,0), Background = Brushes.Transparent,
+            FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI"), Foreground = Theme.Dark,
+            SelectionBrush = Theme.Blue, CaretBrush = Accent };
+        System.Windows.Documents.Block.SetLineHeight(area, 26);
+        return area;
+    }
+
+    static void DockAt(DockPanel panel, UIElement child, Dock edge) {
+        DockPanel.SetDock(child, edge);
+        panel.Children.Add(child);
+    }
+
+    static StackPanel Caption(string icon, string text) {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        if (icon != null) row.Children.Add(Theme.Icon(icon, 16));
+        if (text != null) row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(icon == null ? 0 : 6,0,0,0) });
+        return row;
+    }
+
+    static Button ActionButton(string title, string icon, Action action, bool primary = false) {
+        var button = new Button { Content = Caption(icon, title),
+            Style = Theme.Style(primary ? "PrimaryAction" : "TextAction") };
         button.Click += delegate { action(); };
-        panel.Children.Add(button);
+        System.Windows.Automation.AutomationProperties.SetName(button, title ?? "关闭");
         return button;
     }
 
-    void Section(string title, TextBox area) {
-        var panel = new DockPanel();
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
-        ActionButton(row, "复制", delegate {
-            if (area.Text.Length == 0) return;
-            try { Clipboard.SetText(area.Text); status.Text = "已复制" + title; }
-            catch (System.Runtime.InteropServices.ExternalException) { status.Text = "剪贴板正忙，请重试。"; }
+    static DockPanel Frame(Window window, string icon) {
+        window.FontFamily = new FontFamily("Microsoft YaHei UI");
+        window.FontSize = 14;
+        window.Background = Surface;
+        window.Foreground = Theme.Dark;
+        window.UseLayoutRounding = true;
+        window.WindowStyle = WindowStyle.None;
+        System.Windows.Shell.WindowChrome.SetWindowChrome(window, new System.Windows.Shell.WindowChrome {
+            CaptionHeight = 46, GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false,
+            ResizeBorderThickness = new Thickness(window.ResizeMode == ResizeMode.NoResize ? 0 : 6)
         });
-        DockPanel.SetDock(row, Dock.Top);
-        panel.Children.Add(row);
-        panel.Children.Add(area);
-        Grid.SetRow(panel, body.RowDefinitions.Count);
-        body.RowDefinitions.Add(new RowDefinition());
-        body.Children.Add(panel);
+        var root = new DockPanel { Background = Surface };
+        window.Content = root;
+        var header = new DockPanel { Height = 52, Margin = new Thickness(20,0,10,0) };
+        DockAt(root, header, Dock.Top);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions, true);
+        DockAt(header, actions, Dock.Right);
+        if (window.ResizeMode != ResizeMode.NoResize) {
+            var minimize = ActionButton(null, "M4,12 H20", delegate { window.WindowState = WindowState.Minimized; });
+            minimize.ToolTip = "最小化";
+            System.Windows.Automation.AutomationProperties.SetName(minimize, "最小化");
+            actions.Children.Add(minimize);
+            var wide = ActionButton(null, "M4,4 H20 V20 H4 Z", delegate {
+                window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            });
+            wide.ToolTip = "最大化 / 还原";
+            System.Windows.Automation.AutomationProperties.SetName(wide, "最大化或还原");
+            window.StateChanged += delegate {
+                wide.Content = Caption(window.WindowState == WindowState.Maximized ? Theme.Copy : "M4,4 H20 V20 H4 Z", null);
+            };
+            actions.Children.Add(wide);
+        }
+        var close = ActionButton(null, Theme.Close, window.Close);
+        close.ToolTip = "关闭  Esc";
+        actions.Children.Add(close);
+        var mark = Theme.Icon(icon, 18);
+        mark.SetValue(Control.ForegroundProperty, Brushes.White);
+        DockAt(header, new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(8),
+            Background = new LinearGradientBrush(Color.FromRgb(41,151,255), Color.FromRgb(6,96,210), 60),
+            Child = mark }, Dock.Left);
+        var title = Label("", 16);
+        title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = window });
+        title.Margin = new Thickness(9,0,0,0);
+        title.FontWeight = FontWeights.SemiBold;
+        title.Foreground = Theme.Dark;
+        header.Children.Add(title);
+        return root;
+    }
+
+    Border Section(string title, TextBox area, TextBlock detail) {
+        var panel = new DockPanel();
+        var header = new DockPanel { Margin = new Thickness(0,0,0,6) };
+        DockAt(panel, header, Dock.Top);
+        var copy = ActionButton("复制", Theme.Copy, delegate {
+            try { Clipboard.SetText(area.Text); Notice("已复制" + title, Success); }
+            catch (System.Runtime.InteropServices.ExternalException) { Notice("剪贴板正忙，请重试。", Error); }
+        });
+        copy.IsEnabled = false;
+        copy.ToolTip = "复制" + title;
+        System.Windows.Automation.AutomationProperties.SetName(copy, "复制" + title);
+        System.Windows.Automation.AutomationProperties.SetName(area, title);
+        area.TextChanged += delegate { copy.IsEnabled = area.Text.Length > 0; };
+        DockAt(header, copy, Dock.Right);
+        var heading = Label(title, 14);
+        heading.Foreground = area == source ? Theme.Dark : Accent;
+        heading.FontWeight = FontWeights.SemiBold;
+        DockAt(header, heading, Dock.Left);
+        detail.Margin = new Thickness(10,0,8,0);
+        header.Children.Add(detail);
+        var layer = new Grid();
+        layer.Children.Add(area);
+        if (area == output) {
+            hint.VerticalAlignment = VerticalAlignment.Top;
+            hint.IsHitTestVisible = false;
+            layer.Children.Add(hint);
+        }
+        panel.Children.Add(layer);
+        return new Border { Style = Theme.Style("TextPane"), Child = panel };
+    }
+
+    void Notice(string message, Brush color) {
+        dot.Background = color;
+        status.Text = message;
+        status.ToolTip = message;
+        status.Foreground = color == Error ? Error : Theme.Muted;
+    }
+
+    void ArrangePanes() {
+        bool both = translated.Visibility == Visibility.Visible;
+        bool wide = both && body.ActualWidth >= 800;
+        body.RowDefinitions[1].Height = both && !wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        body.ColumnDefinitions[1].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetRow(translated, wide ? 0 : 1);
+        Grid.SetColumn(translated, wide ? 1 : 0);
+        original.Margin = !both ? new Thickness(0) : wide ? new Thickness(0,0,6,0) : new Thickness(0,0,0,6);
+        translated.Margin = wide ? new Thickness(6,0,0,0) : new Thickness(0,6,0,0);
     }
 
     public ScreenshotText(BitmapSource image, bool auto) {
-        Title = "提取文字";
-        Width = 540; Height = 380; MinWidth = 390; MinHeight = 300;
-        FontSize = 14;
+        Title = auto ? "截图翻译" : "提取文字";
+        Width = 620; Height = Math.Min(SystemParameters.WorkArea.Height, auto ? 590 : 364);
+        MinWidth = 386; MinHeight = auto ? 390 : 280;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var root = new DockPanel { Margin = new Thickness(18) };
-        Content = root;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        settings = ActionButton(bar, "翻译设置", delegate { Configure(false); });
-        translate = ActionButton(bar, "翻译", Translate);
+        var root = Frame(this, auto ? Theme.Translate : Theme.ScanText);
+        var footer = new DockPanel { Margin = new Thickness(18,12,16,14) };
+        DockAt(root, footer, Dock.Bottom);
+        translate = ActionButton("翻译", Theme.Translate, Translate, true);
+        translate.ToolTip = "翻译  Ctrl+Enter";
+        settings = ActionButton("设置", Sliders, delegate { Configure(false); });
+        settings.ToolTip = "翻译设置";
+        settings.Margin = new Thickness(6,0,10,0);
         translate.IsEnabled = settings.IsEnabled = false;
-        DockPanel.SetDock(bar, Dock.Bottom);
-        root.Children.Add(bar);
-        DockPanel.SetDock(status, Dock.Bottom);
-        status.Margin = new Thickness(0,0,0,10);
-        root.Children.Add(status);
+        DockAt(footer, translate, Dock.Right);
+        DockAt(footer, settings, Dock.Right);
+        DockAt(footer, dot, Dock.Left);
+        footer.Children.Add(status);
+        progress.Margin = new Thickness(18,0,18,0);
+        DockAt(root, progress, Dock.Bottom);
         root.Children.Add(body);
-        Section("原文", source);
-        output.IsReadOnly = source.IsReadOnly = true;
-        source.TextChanged += delegate { output.Clear(); };
-        PreviewKeyDown += (s,e) => { if (e.Key == Key.Escape) Close(); };
-        Closed += delegate { lifetime.Cancel(); };
-        status.Text = "正在本机识别文字…";
+        body.Margin = new Thickness(16,0,16,0);
+        body.RowDefinitions.Add(new RowDefinition());
+        body.RowDefinitions.Add(new RowDefinition());
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        original = Section("原文", source, count);
+        translated = Section("译文", output, language);
+        translated.Visibility = auto ? Visibility.Visible : Visibility.Collapsed;
+        body.Children.Add(original);
+        body.Children.Add(translated);
+        body.SizeChanged += delegate { ArrangePanes(); };
+        ArrangePanes();
+        source.TextChanged += delegate {
+            output.Clear();
+            count.Text = source.Text.Length + " 个字符";
+            hint.Text = "翻译后在这里查看译文";
+            if (!source.IsReadOnly) {
+                language.Text = config == null ? "" : config.Target;
+                translate.IsEnabled = !String.IsNullOrWhiteSpace(source.Text);
+                SetTranslateButton("翻译", false);
+                Notice("原文已编辑", Theme.Muted);
+            }
+        };
+        PreviewKeyDown += (s,e) => {
+            if (e.Key == Key.Escape) Close();
+            else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && translate.IsEnabled) {
+                e.Handled = true;
+                if (request == null) Translate();
+            }
+        };
+        Closed += delegate { if (request != null) request.Cancel(); };
+        Notice("正在本机识别文字…", Theme.Blue);
         Loaded += async delegate {
             try {
-                source.Text = await Task.Run(() => LocalOcr.Read(image));
-                status.Text = source.Text.Length == 0 ? "未识别到文字，可重新框选或手动输入。" : "已在本机识别，可编辑原文。";
-            } catch (Exception ex) { status.Text = "识别失败：" + ex.Message; }
+                string text = await Task.Run(() => LocalOcr.Read(image));
+                if (!IsVisible) return;
+                source.Text = text;
+                if (text.Length == 0) Notice("未识别到文字，可手动输入", Error);
+                else Notice("已在本机识别，可编辑原文", Success);
+            } catch (Exception ex) { Notice("识别失败：" + ex.Message, Error); }
             image = null;
             if (!IsVisible) return;
+            progress.Visibility = Visibility.Hidden;
             source.IsReadOnly = false;
-            translate.IsEnabled = settings.IsEnabled = true;
+            settings.IsEnabled = true;
+            translate.IsEnabled = !String.IsNullOrWhiteSpace(source.Text);
             try { config = Translation.Load(); }
-            catch { status.Text = "无法读取翻译配置，请重新设置。"; }
-            if (auto && source.Text.Length > 0) Translate();
+            catch { Notice("无法读取翻译配置，请重新设置", Error); }
+            language.Text = config == null ? "" : config.Target;
+            if (auto && translate.IsEnabled) Translate();
         };
     }
 
+    static void Field(Panel panel, string caption, Control input) {
+        var label = Label(caption, 13);
+        label.Foreground = Theme.Dark;
+        label.FontWeight = FontWeights.SemiBold;
+        panel.Children.Add(label);
+        input.Background = Brushes.Transparent;
+        input.BorderThickness = new Thickness(0);
+        input.FontSize = 14;
+        System.Windows.Automation.AutomationProperties.SetName(input, caption);
+        panel.Children.Add(new Border { Style = Theme.Style("TextPane"), Child = input,
+            Padding = new Thickness(10,8,10,8), Margin = new Thickness(0,6,0,14) });
+    }
+
     bool Configure(bool translateAfter) {
-        var current = config ?? new Translation();
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        var dialog = new Window { Title = "翻译设置", Owner = this, Width = 460, FontSize = 14,
-            SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, Content = panel,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var saved = ConfigureApi(this, translateAfter);
+        if (saved == null) return false;
+        config = saved;
+        if (output.Text.Length == 0) language.Text = saved.Target;
+        Notice("已保存翻译设置", Success);
+        return true;
+    }
+
+    public static Translation ConfigureApi(Window owner, bool translateAfter = false) {
+        Translation saved = null, current;
+        var warning = new TextBlock { Foreground = Error, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        try { current = Translation.Load() ?? new Translation(); }
+        catch {
+            current = new Translation();
+            warning.Text = "无法读取原有配置，请重新填写。";
+        }
+        bool fromPet = !(owner is ScreenshotText);
+        var dialog = new Window { Title = "翻译 API 设置", Owner = owner, Width = Math.Min(484, SystemParameters.WorkArea.Width),
+            MaxHeight = SystemParameters.WorkArea.Height, ShowInTaskbar = false, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, Topmost = owner.Topmost,
+            WindowStartupLocation = fromPet ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner };
+        var root = Frame(dialog, Sliders);
+        var panel = new StackPanel { Margin = new Thickness(22,4,22,0) };
         var url = new TextBox { Text = current.Url };
         var model = new TextBox { Text = current.Model };
         var key = new PasswordBox { Password = current.Key };
         var target = new TextBox { Text = current.Target };
-        var captions = new[] { "完整接口地址（Chat Completions）", "模型名称", "API Key", "目标语言" };
-        int i = 0;
-        foreach (var field in new Control[] { url, model, key, target }) {
-            panel.Children.Add(new TextBlock { Text = captions[i++] });
-            field.Margin = new Thickness(0,5,0,12);
-            field.Padding = new Thickness(5);
-            panel.Children.Add(field);
-        }
+        Field(panel, "接口地址（Chat Completions）", url);
+        Field(panel, "API Key", key);
+        var pair = new Grid();
+        pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+        var left = new StackPanel { Margin = new Thickness(0,0,6,0) };
+        var right = new StackPanel { Margin = new Thickness(6,0,0,0) };
+        Grid.SetColumn(right, 1);
+        pair.Children.Add(left);
+        pair.Children.Add(right);
+        Field(left, "模型名称", model);
+        Field(right, "目标语言", target);
+        panel.Children.Add(pair);
+        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, FontSize = 12,
+            LineHeight = 21, Text = "翻译时只发送原文，服务商可能收费。\n密钥在本机加密保存，更换接口地址后需重新填写。" });
+        panel.Children.Add(warning);
         url.TextChanged += delegate { key.Clear(); };
-        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted,
-            Text = "翻译时会将原文发送至上述服务，可能产生费用。配置由当前 Windows 账户加密保存。更换地址后请重新输入密钥。" });
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0,16,0,0) };
-        panel.Children.Add(bar);
-        ActionButton(bar, "取消", dialog.Close).IsCancel = true;
-        ActionButton(bar, translateAfter ? "保存并翻译" : "保存", delegate {
+            Margin = new Thickness(0,14,22,20) };
+        DockAt(root, bar, Dock.Bottom);
+        root.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var cancel = ActionButton("取消", null, dialog.Close);
+        cancel.IsCancel = true;
+        cancel.Margin = new Thickness(0,0,14,0);
+        bar.Children.Add(cancel);
+        var save = ActionButton(translateAfter ? "保存并翻译" : "保存设置", null, delegate {
             try {
                 var next = new Translation { Url = url.Text.Trim(), Key = key.Password.Trim(),
                     Target = target.Text.Trim(), Model = model.Text.Trim() };
                 next.Endpoint();
                 next.Save();
-                config = next;
-                status.Text = "已保存翻译设置。";
+                saved = next;
                 dialog.DialogResult = true;
-            } catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "无法保存"); }
-        });
-        return dialog.ShowDialog() == true;
+            } catch (Exception ex) { warning.Text = ex.Message; warning.BringIntoView(); }
+        }, true);
+        save.IsDefault = true;
+        bar.Children.Add(save);
+        dialog.Loaded += delegate { if (key.Password.Length == 0) key.Focus(); else target.Focus(); };
+        return dialog.ShowDialog() == true ? saved : null;
     }
 
+    void SetTranslateButton(string label, bool busy) {
+        translate.Content = Caption(busy ? Theme.Close : Theme.Translate, label);
+        translate.ToolTip = busy ? "取消本次翻译" : "翻译  Ctrl+Enter";
+        System.Windows.Automation.AutomationProperties.SetName(translate, label);
+    }
 
     async void Translate() {
-        if (String.IsNullOrWhiteSpace(source.Text)) { status.Text = "请先输入原文。"; return; }
-
+        if (request != null) { request.Cancel(); return; }
+        if (String.IsNullOrWhiteSpace(source.Text)) return;
+        // The pet menu can change the service while this window stays open.
+        try { config = Translation.Load(); }
+        catch { config = null; }
         if (config == null && !Configure(true)) return;
-
-        if (body.Children.Count == 1) {
-            Height = Math.Min(SystemParameters.WorkArea.Height, 600);
-            Top = Math.Max(SystemParameters.WorkArea.Top, Math.Min(Top, SystemParameters.WorkArea.Bottom - Height));
-            Title = "提取文字并翻译";
-            Section("译文", output);
+        if (translated.Visibility != Visibility.Visible) {
+            Title = "截图翻译";
+            MinHeight = 390;
+            if (WindowState == WindowState.Normal && body.ActualWidth < 800) {
+                Height = Math.Max(Height, Math.Min(SystemParameters.WorkArea.Height, 590));
+                var screen = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+                var transform = new MatrixTransform(PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice);
+                var workArea = transform.TransformBounds(new Rect(screen.WorkingArea.X, screen.WorkingArea.Y,
+                    screen.WorkingArea.Width, screen.WorkingArea.Height));
+                Top = Math.Max(workArea.Top, Math.Min(Top, workArea.Bottom - Height));
+            }
+            translated.Visibility = Visibility.Visible;
+            ArrangePanes();
         }
         output.Clear();
-        translate.IsEnabled = settings.IsEnabled = false;
+        settings.IsEnabled = false;
         source.IsReadOnly = true;
+        language.Text = config.Target;
+        hint.Text = "正在翻译…";
+        SetTranslateButton("取消翻译", true);
+        progress.Visibility = Visibility.Visible;
+        request = new CancellationTokenSource();
         try {
-            status.Text = "正在通过 " + config.Endpoint().Host + " 翻译为" + config.Target + "…";
-            output.Text = await config.Send(source.Text, lifetime.Token);
-            status.Text = "已翻译为" + config.Target + " · " + config.Model;
-        } catch (OperationCanceledException) { status.Text = "翻译超时，请重试。"; }
-        catch (Exception ex) { status.Text = "翻译未完成：" + ex.Message; }
-        finally {
+            Notice("正在通过 " + config.Endpoint().Host + " 翻译…", Theme.Blue);
+            output.Text = await config.Send(source.Text, request.Token);
+            hint.Text = "";
+            Notice("翻译完成 · " + config.Model, Success);
+        } catch (OperationCanceledException) {
+            hint.Text = request.IsCancellationRequested ? "已取消翻译" : "翻译超时，请重试";
+            Notice(hint.Text, Theme.Muted);
+        } catch (Exception ex) {
+            hint.Text = ex.Message;
+            hint.TextWrapping = TextWrapping.Wrap;
+            Notice("翻译未完成，请检查设置后重试", Error);
+            status.ToolTip = ex.Message;
+        } finally {
+            request.Dispose();
+            request = null;
+            progress.Visibility = Visibility.Hidden;
             source.IsReadOnly = false;
-            translate.IsEnabled = settings.IsEnabled = true;
+            settings.IsEnabled = true;
+            SetTranslateButton(output.Text.Length == 0 ? "重试" : "重新翻译", false);
         }
     }
 }
