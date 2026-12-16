@@ -48,6 +48,14 @@
 
 拖动贴图可移动，双击或在贴图获得焦点时按 Esc 可关闭单张。截图、贴图和关闭所有贴图也可从桌宠右键菜单操作。如果菜单显示快捷键“不可用”，请在设置中换用其他按键，或释放其他程序占用的快捷键后重新保存。
 
+### 提取文字与翻译
+
+按 F1 框选后，点击工具栏中的「提取文字」可编辑、复制原文。程序通过 Windows OCR 定位文字行，使用内置的 PP-OCRv4 模型识别中英文，并根据原图间距估算空格。模型不可用时回退至 Windows OCR。提取过程仅在本机读取未标注的选区，无需联网或密钥。小字、相似字符、连续空格和标点仍可能有误，可先校对再点「翻译」。
+
+点击「提取文字并翻译」可在同一窗口查看、分别复制原文和译文。首次使用时，在「翻译设置」中填写完整的 Chat Completions 地址、模型名称、API Key 和目标语言。默认使用 [DeepSeek](https://api-docs.deepseek.com/zh-cn/) 的 `https://api.deepseek.com/chat/completions` 和 `deepseek-flash`，译为简体中文。也可改用其他兼容接口，例如 `https://api.openai.com/v1/chat/completions`，并填写对应的模型和密钥。更换地址会清空密钥输入框。
+
+配置由 Windows 当前用户加密保存在 `%LOCALAPPDATA%\Tayama\translation.dat`。保存后再次点击「提取文字并翻译」会自动向所选服务发送识别文字，可能产生费用。截图保留在本机。涉及敏感内容时可只使用「提取文字」。
+
 ## 开发
 
 `Idle.cs` 负责透明窗口、呼吸、眨眼和发梢运动。待机沿用各自的最后一张收尾帧，呼吸和发梢动作在换装结束前就已开始。原始造型参考为 `design/tayama-v2.png`，闭眼素材为 `design/blink.png`，角色设定见 [profile-v2.json](design/profile-v2.json)。

@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Windows.AI.MachineLearning;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
+
+// PP-OCRv4 recognition runs locally on the text lines located by Windows OCR.
+sealed class LineRecognizer {
+    static readonly Lazy<LineRecognizer> shared = new Lazy<LineRecognizer>(() => new LineRecognizer());
+    readonly LearningModelSession session;
+    readonly string input, output;
+    readonly string[] alphabet;
+
+    LineRecognizer() {
+        using (var resource = typeof(LineRecognizer).Assembly.GetManifestResourceStream("recognizer")) {
+            if (resource == null) return;
+            using (var stream = new InMemoryRandomAccessStream())
+            using (var writer = new DataWriter(stream)) {
+                var bytes = new System.IO.BinaryReader(resource).ReadBytes((int)resource.Length);
+                writer.WriteBytes(bytes);
+                var stored = writer.StoreAsync();
+                while (stored.Status == Windows.Foundation.AsyncStatus.Started) System.Threading.Thread.Sleep(1);
+                if (stored.GetResults() != bytes.Length) throw new System.IO.IOException();
+                stream.Seek(0);
+                var model = LearningModel.LoadFromStream(RandomAccessStreamReference.CreateFromStream(stream));
+                input = model.InputFeatures[0].Name;
+                output = model.OutputFeatures[0].Name;
+                alphabet = ("\n" + model.Metadata["character"].TrimEnd('\n') + "\n ").Split('\n');
+                session = new LearningModelSession(model);
+            }
+        }
+    }
+
+    public static string TryRead(BitmapSource image, OcrResult layout) {
+        try {
+            var reader = shared.Value;
+            if (reader.session == null) return null;
+            lock (reader) {
+                var rows = new List<Rect>();
+                foreach (var line in layout.Lines) {
+                    var row = Rect.Empty;
+                    foreach (var word in line.Words) {
+                        var box = word.BoundingRect;
+                        row.Union(new Rect(box.X, box.Y, box.Width, box.Height));
+                    }
+                    if (row.IsEmpty) continue;
+                    if (rows.Count > 0) {
+                        var prev = rows[rows.Count - 1];
+                        double overlap = Math.Min(prev.Bottom, row.Bottom) - Math.Max(prev.Top, row.Top);
+                        if (overlap > Math.Min(prev.Height, row.Height) * .65 && row.Left >= prev.Right &&
+                            row.Left - prev.Right < prev.Height * 3) {
+                            rows[rows.Count - 1] = Rect.Union(prev, row);
+                            continue;
+                        }
+                    }
+                    rows.Add(row);
+                }
+                var text = new StringBuilder();
+                foreach (var row in rows) {
+                    var bounds = row;
+                    bounds.Inflate(row.Height * .35, row.Height * .17);
+                    bounds.Intersect(new Rect(0, 0, image.PixelWidth, image.PixelHeight));
+                    var line = reader.Recognize(new CroppedBitmap(image, new Int32Rect((int)bounds.X, (int)bounds.Y,
+                        (int)bounds.Width, (int)bounds.Height)));
+                    if (String.IsNullOrEmpty(line)) return null;
+                    text.AppendLine(line);
+                }
+                return text.ToString().Trim();
+            }
+        } catch (Exception ex) {
+            System.Diagnostics.Debug.WriteLine(ex);
+            return null;
+        }
+    }
+
+    string Recognize(BitmapSource line) {
+        const int height = 48;
+        int width = Math.Max(8, (int)Math.Round(line.PixelWidth * 48.0 / line.PixelHeight));
+        if (width > 4096) return null;
+        var scaled = new TransformedBitmap(line, new ScaleTransform((double)width / line.PixelWidth, 48.0 / line.PixelHeight));
+        int stride = Math.Max(320, (width + 7) / 8 * 8);
+        var pixels = new byte[width * height * 4];
+        new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, width * 4, 0);
+        // The model expects BGR planes in [-1,1], with zero padding on the right.
+        var values = new float[3 * height * stride];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                for (int c = 0; c < 3; c++)
+                    values[(c * height + y) * stride + x] = pixels[(y * width + x) * 4 + c] / 127.5f - 1;
+        var binding = new LearningModelBinding(session);
+        binding.Bind(input, TensorFloat.CreateFromArray(new long[] { 1, 3, height, stride }, values));
+        var scores = (TensorFloat)session.Evaluate(binding, "").Outputs[output];
+        int count = alphabet.Length;
+        if (scores.Shape[2] != count) throw new InvalidOperationException("字表与模型不匹配");
+        var data = scores.GetAsVectorView().ToArray();
+        // CTC blank is index zero. Consecutive identical peaks represent one character.
+        var text = new StringBuilder();
+        int last = 0, previous = -1;
+        bool space = false;
+        for (int i = 0; i < data.Length; i += count) {
+            int best = 0;
+            for (int j = 1; j < count; j++) if (data[i+j] > data[i+best]) best = j;
+            if (best != 0 && best != last) {
+                string symbol = alphabet[best];
+                if (symbol == " ") space = true;
+                else {
+                    int center = Math.Min(width - 1, i / count * 8 + 4);
+                    if (previous >= 0) {
+                        int gap = BlankWidth(pixels, width, previous, center);
+                        bool mixed = (text[text.Length - 1] >= 0x3400) != (symbol[0] >= 0x3400);
+                        if (space || gap >= (mixed ? 10 : 14))
+                            text.Append(' ', gap < 21 ? 1 : Math.Min(16, (gap + 1) / 10));
+                    }
+                    text.Append(symbol);
+                    previous = center;
+                    space = false;
+                }
+            }
+            last = best;
+        }
+        // A narrow vertical stroke in an acronym is frequently decoded as lowercase L.
+        // Keep ordinary mixed-case words and isolated letters untouched.
+        var value = System.Text.RegularExpressions.Regex.Replace(text.ToString(),
+            @"(?<=[A-Z]{2})l(?=[^a-z]|$)", "I");
+        return System.Text.RegularExpressions.Regex.Replace(value, @"(?<=[a-z])(?:lD|Al)(?=\b|_)", m => m.Value == "Al" ? "AI" : "ID");
+    }
+
+    // Estimate white space from the actual columns between adjacent model peaks.
+    // Vertical contrast works on both light and dark backgrounds.
+    static int BlankWidth(byte[] pixels, int width, int start, int end) {
+        int longest = 0, run = 0;
+        for (int x = start; x < end; x++) {
+            int min = 255, max = 0;
+            for (int y = 0; y < 48; y++) {
+                int p = (y * width + x) * 4;
+                int light = (pixels[p] + 2 * pixels[p+1] + pixels[p+2]) / 4;
+                min = Math.Min(min, light);
+                max = Math.Max(max, light);
+            }
+            run = max - min < 48 ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+        return longest;
+    }
+}

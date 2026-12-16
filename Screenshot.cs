@@ -380,6 +380,8 @@ sealed partial class CaptureWindow : Window {
         AddTool(Annotations.Tool.Number, Theme.Number, "顺序标签");
         undo = AddButton(bar, Theme.Undo, "撤销标注  Ctrl+Z", Undo);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
+        AddButton(bar, Theme.ScanText, "提取文字", () => Extract(false));
+        AddButton(bar, Theme.Translate, "提取文字并翻译", () => Extract(true));
         AddButton(bar, Theme.Pin, "贴图  " + pinKey, () => Finish(true));
         AddButton(bar, Theme.Save, "保存为 PNG", Save);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
