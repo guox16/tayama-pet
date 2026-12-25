@@ -303,7 +303,6 @@ partial class Idle : Window {
             };pet.Loaded+=delegate{test.Start();};
         }
         else {
-            new ScreenshotTools(pet);
             pet.RunWithTray(app);
             return;
         }
@@ -314,6 +313,7 @@ partial class Idle : Window {
         using(var stream=typeof(Idle).Assembly.GetManifestResourceStream("tayama.ico"))
         using(var icon=new System.Drawing.Icon(stream,Forms.SystemInformation.SmallIconSize))
         using(var tray=new Forms.NotifyIcon{Icon=icon,Text="田山桌宠"}){
+            new ScreenshotTools(this, message => tray.Text = "田山桌宠 · " + message);
             tray.MouseClick+=(s,e)=>{
                 if(e.Button==Forms.MouseButtons.Right){
                     Activate();

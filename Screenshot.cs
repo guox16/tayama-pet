@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -18,8 +20,12 @@ sealed class ScreenshotTools {
     static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("dwmapi.dll")]
     static extern int DwmFlush();
+    [DllImport("user32.dll")]
+    static extern uint GetClipboardSequenceNumber();
 
     readonly Window pet;
+    readonly Action<string> trayStatus;
+    CancellationTokenSource copyRequest;
     readonly List<PinWindow> pins = new List<PinWindow>();
     readonly MenuItem[] items = new MenuItem[3];
     readonly Action[] actions;
@@ -32,8 +38,9 @@ sealed class ScreenshotTools {
     HwndSource source;
     bool editing;
 
-    public ScreenshotTools(Window owner) {
+    public ScreenshotTools(Window owner, Action<string> trayStatus) {
         pet = owner;
+        this.trayStatus = trayStatus;
         actions = new Action[] { StartCapture, Paste, ClosePins };
         pet.SourceInitialized += delegate {
             source = (HwndSource)PresentationSource.FromVisual(pet);
@@ -52,10 +59,10 @@ sealed class ScreenshotTools {
             var settings = new MenuItem { Header = "快捷键设置…" };
             settings.Click += delegate { EditKeys(); };
             pet.ContextMenu.Items.Insert(index++, settings);
-            var translation = new MenuItem { Header = "翻译 API 设置…" };
+            var translation = new MenuItem { Header = "提取文字与翻译设置…" };
             translation.Click += delegate {
                 editing = true;
-                try { ScreenshotText.ConfigureApi(pet); }
+                try { ScreenshotText.ConfigureSettings(pet); }
                 finally { editing = false; }
             };
             pet.ContextMenu.Items.Insert(index++, translation);
@@ -76,6 +83,7 @@ sealed class ScreenshotTools {
             Register(keys);
         };
         pet.Closing += delegate {
+            if (copyRequest != null) copyRequest.Cancel();
             Unregister();
             source.RemoveHook(HandleMessage);
         };
@@ -215,10 +223,11 @@ sealed class ScreenshotTools {
             var screen = Snapshot(bounds);
             capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, targets,
                 result == null ? (bool?)null : translate) { Owner = pet };
-            capture.TextSelected += (image, auto) => ScreenshotText.ShowResult(pet, image, auto, StartCapture);
+            capture.TextSelected += (image, auto) => OnTextSelected(image, auto, result);
             capture.Closed += delegate {
+                bool textRequested = capture.TextRequested;
                 capture = null;
-                if (result != null && pet.IsLoaded) {
+                if (!textRequested && result != null && pet.IsLoaded) {
                     result.Show();
                     result.Activate();
                 }
@@ -229,6 +238,37 @@ sealed class ScreenshotTools {
             if (capture != null) capture.Close();
             if (result != null && !result.IsVisible && pet.IsLoaded) result.Show();
             Theme.ShowMessage(pet, ex.Message, "无法截图");
+        }
+    }
+
+    async void OnTextSelected(BitmapSource image, bool translate, ScreenshotText previous) {
+        if (copyRequest != null) copyRequest.Cancel();
+        if (translate || !OcrOptions.AutoCopy) {
+            if (copyRequest != null) trayStatus("已取消上一次提取");
+            ScreenshotText.ShowResult(pet, image, translate, StartCapture);
+            return;
+        }
+
+        // A confirmed retake replaces the hidden result. Do not show it again, even briefly.
+        if (previous != null) previous.Close();
+        uint clipboard = GetClipboardSequenceNumber();
+        using (var current = new CancellationTokenSource()) {
+            copyRequest = current;
+            trayStatus("正在提取文字…");
+            try {
+                string text = await Task.Run(() => LocalOcr.Read(image, current.Token), current.Token);
+                if (current.IsCancellationRequested) return;
+                if (String.IsNullOrWhiteSpace(text)) trayStatus("未识别到文字");
+                else if (clipboard != GetClipboardSequenceNumber()) trayStatus("剪贴板已更新，未覆盖");
+                else {
+                    Clipboard.SetText(text);
+                    trayStatus("已复制提取的文字");
+                }
+            } catch (Exception) {
+                if (!current.IsCancellationRequested) trayStatus("提取或复制失败，请重试");
+            } finally {
+                if (copyRequest == current) copyRequest = null;
+            }
         }
     }
 
@@ -541,7 +581,8 @@ sealed partial class CaptureWindow : Window {
         AddTool(Annotations.Tool.Number, Theme.Number, "顺序标签");
         undo = AddButton(bar, Theme.Undo, "撤销标注  Ctrl+Z", Undo);
         bar.Children.Add(new Border { Width = 1, Height = 18, Background = Brushes.Gainsboro, Margin = new Thickness(5,0,5,0) });
-        AddButton(bar, Theme.ScanText, retakeTranslation == false ? "提取文字  Enter" : "提取文字", () => Extract(false));
+        string extractTip = OcrOptions.AutoCopy ? "提取文字并直接复制" : "提取文字";
+        AddButton(bar, Theme.ScanText, extractTip + (retakeTranslation == false ? "  Enter" : ""), () => Extract(false));
         AddButton(bar, Theme.Translate, retakeTranslation == true ? "提取文字并翻译  Enter" : "提取文字并翻译", () => Extract(true));
         AddButton(bar, Theme.Pin, "贴图  " + pinKey, () => Finish(true));
         AddButton(bar, Theme.Save, "保存为 PNG", Save);

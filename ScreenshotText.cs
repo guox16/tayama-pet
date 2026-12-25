@@ -19,6 +19,8 @@ using Windows.Media.Ocr;
 using Windows.Storage.Streams;
 
 sealed partial class CaptureWindow {
+    public bool TextRequested { get; private set; }
+
     void Extract(bool translate) {
         if (canvas.IsMouseCaptured || hole.Rect.IsEmpty) return;
         EndText(true);
@@ -26,8 +28,31 @@ sealed partial class CaptureWindow {
         if (bounds.Width < 1 || bounds.Height < 1) return;
         var image = new CroppedBitmap(screen, bounds);
         image.Freeze();
+        TextRequested = true;
         Close();
         TextSelected(image, translate);
+    }
+}
+
+// This local preference works even when no translation service has been configured.
+static class OcrOptions {
+    static readonly string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Tayama", "ocr-auto-copy.txt");
+    public static bool AutoCopy { get; private set; }
+
+    static OcrOptions() {
+        try {
+            bool enabled;
+            AutoCopy = File.Exists(file) && bool.TryParse(File.ReadAllText(file), out enabled) && enabled;
+        } catch (IOException) { AutoCopy = false; }
+        catch (UnauthorizedAccessException) { AutoCopy = false; }
+    }
+
+    public static void Save(bool enabled) {
+        if (AutoCopy == enabled) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        File.WriteAllText(file, enabled.ToString());
+        AutoCopy = enabled;
     }
 }
 
@@ -136,6 +161,7 @@ sealed class ScreenshotText : Window {
     readonly Border dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
         Margin = new Thickness(3,0,8,0) };
     readonly Button translate, settings, retake;
+    readonly CheckBox autoCopy = AutoCopySwitch("下次直接复制，不再弹窗");
     readonly Grid body = new Grid();
     readonly Border original, translated;
     readonly ProgressBar progress = new ProgressBar { Height = 2, IsIndeterminate = true,
@@ -146,6 +172,11 @@ sealed class ScreenshotText : Window {
     static TextBlock Label(string text, double size) {
         return new TextBlock { Text = text, FontSize = size, Foreground = Theme.Muted,
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    }
+
+    static CheckBox AutoCopySwitch(string label) {
+        return new CheckBox { Content = label, IsChecked = OcrOptions.AutoCopy, Style = Theme.Style("Switch"),
+            ToolTip = "仅对「提取文字」生效，可在「提取文字与翻译设置」中更改。" };
     }
 
     static TextBox Area() {
@@ -178,6 +209,10 @@ sealed class ScreenshotText : Window {
         Theme.DockAt(header, heading, Dock.Left);
         detail.Margin = new Thickness(10,0,8,0);
         header.Children.Add(detail);
+        if (area == source) {
+            autoCopy.Margin = new Thickness(0,8,0,0);
+            Theme.DockAt(panel, autoCopy, Dock.Bottom);
+        }
         var layer = new Grid();
         layer.Children.Add(area);
         if (area == output) {
@@ -209,12 +244,9 @@ sealed class ScreenshotText : Window {
 
     public static void ShowResult(Window owner, BitmapSource image, bool auto, Action<ScreenshotText,bool> startCapture) {
         var result = owner.OwnedWindows.OfType<ScreenshotText>().FirstOrDefault();
-        if (result == null) {
-            result = new ScreenshotText(auto, startCapture) { Owner = owner };
-            result.Show();
-        } else if (result.WindowState == WindowState.Minimized) {
-            result.WindowState = WindowState.Normal;
-        }
+        if (result == null) result = new ScreenshotText(auto, startCapture) { Owner = owner };
+        if (!result.IsVisible) result.Show();
+        if (result.WindowState == WindowState.Minimized) result.WindowState = WindowState.Normal;
         result.Activate();
         result.Recognize(image, auto);
     }
@@ -223,6 +255,7 @@ sealed class ScreenshotText : Window {
         Title = both ? "截图翻译" : "提取文字";
         MinHeight = both ? 390 : 280;
         translated.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        autoCopy.Visibility = both ? Visibility.Collapsed : Visibility.Visible;
         retake.ToolTip = both ? "重新框选，按 Enter 提取并翻译" : "重新框选，按 Enter 提取文字";
         ArrangePanes();
     }
@@ -241,7 +274,7 @@ sealed class ScreenshotText : Window {
         translate = Theme.ActionButton("翻译", Theme.Translate, Translate, true);
         translate.ToolTip = "翻译  Ctrl+Enter";
         settings = Theme.ActionButton("设置", Sliders, delegate { Configure(false); });
-        settings.ToolTip = "翻译设置";
+        settings.ToolTip = "提取文字与翻译设置";
         settings.Margin = new Thickness(6,0,10,0);
         translate.IsEnabled = settings.IsEnabled = false;
         Theme.DockAt(footer, translate, Dock.Right);
@@ -262,6 +295,15 @@ sealed class ScreenshotText : Window {
         body.Children.Add(translated);
         body.SizeChanged += delegate { ArrangePanes(); };
         SetMode(auto);
+        autoCopy.Click += delegate {
+            try {
+                OcrOptions.Save(autoCopy.IsChecked == true);
+                Notice(OcrOptions.AutoCopy ? "下次提取将直接复制" : "已恢复提取结果窗口", Success);
+            } catch (Exception ex) {
+                autoCopy.IsChecked = OcrOptions.AutoCopy;
+                Notice("设置保存失败：" + ex.Message, Error);
+            }
+        };
         source.TextChanged += delegate {
             output.Clear();
             count.Text = source.Text.Length + " 个字符";
@@ -344,16 +386,16 @@ sealed class ScreenshotText : Window {
     }
 
     bool Configure(bool translateAfter) {
-        var saved = ConfigureApi(this, translateAfter);
-        if (saved == null) return false;
-        config = saved;
-        if (output.Text.Length == 0) language.Text = saved.Target;
-        Notice("已保存翻译设置", Success);
+        if (!ConfigureSettings(this, translateAfter)) return false;
+        try { config = Translation.Load(); }
+        catch { Notice("无法读取翻译配置，请重新设置", Error); return false; }
+        if (output.Text.Length == 0) language.Text = config == null ? "" : config.Target;
+        Notice("已保存设置", Success);
         return true;
     }
 
-    public static Translation ConfigureApi(Window owner, bool translateAfter = false) {
-        Translation saved = null, current;
+    public static bool ConfigureSettings(Window owner, bool translateAfter = false) {
+        Translation current;
         var warning = new TextBlock { Foreground = Error, FontSize = 13, TextWrapping = TextWrapping.Wrap };
         try { current = Translation.Load() ?? new Translation(); }
         catch {
@@ -361,6 +403,13 @@ sealed class ScreenshotText : Window {
             warning.Text = "无法读取原有配置，请重新填写。";
         }
         var panel = new StackPanel();
+        var direct = AutoCopySwitch("提取文字时直接复制，不弹窗");
+        var options = new StackPanel();
+        options.Children.Add(direct);
+        options.Children.Add(new TextBlock { Text = "仅对「提取文字」生效，翻译仍显示结果窗口。",
+            Margin = new Thickness(0,4,0,0), Foreground = Theme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new Border { Style = Theme.Style("TextPane"), Child = options,
+            Padding = new Thickness(14,10,14,12), Margin = new Thickness(0,0,0,16) });
         var url = new TextBox { Text = current.Url };
         var model = new TextBox { Text = current.Model };
         var key = new PasswordBox { Password = current.Key };
@@ -383,7 +432,7 @@ sealed class ScreenshotText : Window {
         panel.Children.Add(warning);
         url.TextChanged += delegate { key.Clear(); };
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var dialog = Theme.Dialog(owner, "翻译 API 设置", 484, panel, bar, owner is ScreenshotText);
+        var dialog = Theme.Dialog(owner, "提取文字与翻译设置", 484, panel, bar, owner is ScreenshotText);
         var cancel = Theme.ActionButton("取消", null, dialog.Close);
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0,0,14,0);
@@ -392,16 +441,24 @@ sealed class ScreenshotText : Window {
             try {
                 var next = new Translation { Url = url.Text.Trim(), Key = key.Password.Trim(),
                     Target = target.Text.Trim(), Model = model.Text.Trim() };
-                next.Endpoint();
-                next.Save();
-                saved = next;
+                bool changed = next.Url != current.Url || next.Key != current.Key ||
+                               next.Model != current.Model || next.Target != current.Target;
+                if (translateAfter || changed) next.Endpoint();
+                if (changed) next.Save();
+                OcrOptions.Save(direct.IsChecked == true);
+                var result = owner as ScreenshotText ?? owner.OwnedWindows.OfType<ScreenshotText>().FirstOrDefault();
+                if (result != null) result.autoCopy.IsChecked = OcrOptions.AutoCopy;
                 dialog.DialogResult = true;
             } catch (Exception ex) { warning.Text = ex.Message; warning.BringIntoView(); }
         }, true);
         save.IsDefault = true;
         bar.Children.Add(save);
-        dialog.Loaded += delegate { if (key.Password.Length == 0) key.Focus(); else target.Focus(); };
-        return dialog.ShowDialog() == true ? saved : null;
+        dialog.Loaded += delegate {
+            if (translateAfter && key.Password.Length == 0) key.Focus();
+            else if (translateAfter) target.Focus();
+            else direct.Focus();
+        };
+        return dialog.ShowDialog() == true;
     }
 
     void SetTranslateButton(string label, bool busy) {
@@ -416,7 +473,7 @@ sealed class ScreenshotText : Window {
         // The pet menu can change the service while this window stays open.
         try { config = Translation.Load(); }
         catch { config = null; }
-        if (config == null && !Configure(true)) return;
+        if (config == null && (!Configure(true) || config == null)) return;
         if (translated.Visibility != Visibility.Visible) {
             SetMode(true);
             if (WindowState == WindowState.Normal && body.ActualWidth < 800) {
