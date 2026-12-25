@@ -27,7 +27,7 @@ sealed class SelectionMap {
     readonly Forms.Screen[] screens = Forms.Screen.AllScreens;
     public readonly System.Drawing.Rectangle Desktop;
 
-    public SelectionMap(System.Drawing.Rectangle desktop, IntPtr pet) {
+    public SelectionMap(System.Drawing.Rectangle desktop, IntPtr pet, IDictionary<IntPtr,Rect> pictures) {
         Desktop = desktop;
         // EnumWindows is ordered front to back. Record it before creating the topmost overlay.
         EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
@@ -40,9 +40,14 @@ sealed class SelectionMap {
                 case "Progman": case "WorkerW": case "Shell_TrayWnd": case "Shell_SecondaryTrayWnd":
                 case "tooltips_class32": case "SysShadow": return true;
             }
-            NativeRect rect;
-            if (DwmGetWindowAttribute(hwnd,9,out rect,16) != 0 && !GetWindowRect(hwnd,out rect)) return true;
-            if (Usable(rect.Bounds)) windows.Add(rect.Bounds);
+            // A pin's native window also contains its shadow. Only recommend the picture.
+            Rect bounds;
+            if (!pictures.TryGetValue(hwnd, out bounds)) {
+                NativeRect rect;
+                if (DwmGetWindowAttribute(hwnd,9,out rect,16) != 0 && !GetWindowRect(hwnd,out rect)) return true;
+                bounds = rect.Bounds;
+            }
+            if (Usable(bounds)) windows.Add(bounds);
             return true;
         },IntPtr.Zero);
     }

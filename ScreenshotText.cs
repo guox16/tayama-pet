@@ -125,7 +125,6 @@ sealed class Translation {
 }
 
 sealed class ScreenshotText : Window {
-    static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(245,248,252));
     static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(9,103,210));
     static readonly Brush Success = new SolidColorBrush(Color.FromRgb(28,151,113));
     static readonly Brush Error = new SolidColorBrush(Color.FromRgb(184,62,46));
@@ -159,82 +158,11 @@ sealed class ScreenshotText : Window {
         return area;
     }
 
-    static void DockAt(DockPanel panel, UIElement child, Dock edge) {
-        DockPanel.SetDock(child, edge);
-        panel.Children.Add(child);
-    }
-
-    static StackPanel Caption(string icon, string text) {
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        if (icon != null) row.Children.Add(Theme.Icon(icon, 16));
-        if (text != null) row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(icon == null ? 0 : 6,0,0,0) });
-        return row;
-    }
-
-    static Button ActionButton(string title, string icon, Action action, bool primary = false) {
-        var button = new Button { Content = Caption(icon, title),
-            Style = Theme.Style(primary ? "PrimaryAction" : "TextAction") };
-        button.Click += delegate { action(); };
-        System.Windows.Automation.AutomationProperties.SetName(button, title ?? "关闭");
-        return button;
-    }
-
-    static DockPanel Frame(Window window, Button headerAction = null) {
-        window.Icon = Theme.AppIcon;
-        window.FontFamily = new FontFamily("Microsoft YaHei UI");
-        window.FontSize = 14;
-        window.Background = Surface;
-        window.Foreground = Theme.Dark;
-        window.UseLayoutRounding = true;
-        window.WindowStyle = WindowStyle.None;
-        System.Windows.Shell.WindowChrome.SetWindowChrome(window, new System.Windows.Shell.WindowChrome {
-            CaptionHeight = 46, GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false,
-            ResizeBorderThickness = new Thickness(window.ResizeMode == ResizeMode.NoResize ? 0 : 6)
-        });
-        var root = new DockPanel { Background = Surface };
-        window.Content = root;
-        var header = new DockPanel { Height = 52, Margin = new Thickness(20,0,10,0) };
-        DockAt(root, header, Dock.Top);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions, true);
-        DockAt(header, actions, Dock.Right);
-        if (headerAction != null) actions.Children.Add(headerAction);
-        if (window.ResizeMode != ResizeMode.NoResize) {
-            var minimize = ActionButton(null, "M4,12 H20", delegate { window.WindowState = WindowState.Minimized; });
-            minimize.ToolTip = "最小化";
-            System.Windows.Automation.AutomationProperties.SetName(minimize, "最小化");
-            actions.Children.Add(minimize);
-            var wide = ActionButton(null, "M4,4 H20 V20 H4 Z", delegate {
-                window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-            });
-            wide.ToolTip = "最大化 / 还原";
-            System.Windows.Automation.AutomationProperties.SetName(wide, "最大化或还原");
-            window.StateChanged += delegate {
-                wide.Content = Caption(window.WindowState == WindowState.Maximized ? Theme.Copy : "M4,4 H20 V20 H4 Z", null);
-            };
-            actions.Children.Add(wide);
-        }
-        var close = ActionButton(null, Theme.Close, window.Close);
-        close.ToolTip = "关闭  Esc";
-        actions.Children.Add(close);
-        var badge = new Image { Source = Theme.AppIcon, Width = 28, Height = 28 };
-        RenderOptions.SetBitmapScalingMode(badge, BitmapScalingMode.HighQuality);
-        DockAt(header, badge, Dock.Left);
-        var title = Label("", 16);
-        title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = window });
-        title.Margin = new Thickness(9,0,0,0);
-        title.FontWeight = FontWeights.SemiBold;
-        title.Foreground = Theme.Dark;
-        header.Children.Add(title);
-        return root;
-    }
-
     Border Section(string title, TextBox area, TextBlock detail) {
         var panel = new DockPanel();
         var header = new DockPanel { Margin = new Thickness(0,0,0,6) };
-        DockAt(panel, header, Dock.Top);
-        var copy = ActionButton("复制", Theme.Copy, delegate {
+        Theme.DockAt(panel, header, Dock.Top);
+        var copy = Theme.ActionButton("复制", Theme.Copy, delegate {
             try { Clipboard.SetText(area.Text); Notice("已复制" + title, Success); }
             catch (System.Runtime.InteropServices.ExternalException) { Notice("剪贴板正忙，请重试。", Error); }
         });
@@ -243,11 +171,11 @@ sealed class ScreenshotText : Window {
         System.Windows.Automation.AutomationProperties.SetName(copy, "复制" + title);
         System.Windows.Automation.AutomationProperties.SetName(area, title);
         area.TextChanged += delegate { copy.IsEnabled = area.Text.Length > 0; };
-        DockAt(header, copy, Dock.Right);
+        Theme.DockAt(header, copy, Dock.Right);
         var heading = Label(title, 14);
         heading.Foreground = area == source ? Theme.Dark : Accent;
         heading.FontWeight = FontWeights.SemiBold;
-        DockAt(header, heading, Dock.Left);
+        Theme.DockAt(header, heading, Dock.Left);
         detail.Margin = new Thickness(10,0,8,0);
         header.Children.Add(detail);
         var layer = new Grid();
@@ -303,25 +231,25 @@ sealed class ScreenshotText : Window {
         Width = 620; Height = Math.Min(SystemParameters.WorkArea.Height, auto ? 590 : 364);
         MinWidth = 386;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        retake = ActionButton("重新截图", Theme.Capture, delegate {
+        retake = Theme.ActionButton("重新截图", Theme.Capture, delegate {
             startCapture(this, translated.Visibility == Visibility.Visible);
         });
         retake.Margin = new Thickness(0,0,8,0);
-        var root = Frame(this, retake);
+        var root = Theme.Frame(this, retake);
         var footer = new DockPanel { Margin = new Thickness(18,12,16,14) };
-        DockAt(root, footer, Dock.Bottom);
-        translate = ActionButton("翻译", Theme.Translate, Translate, true);
+        Theme.DockAt(root, footer, Dock.Bottom);
+        translate = Theme.ActionButton("翻译", Theme.Translate, Translate, true);
         translate.ToolTip = "翻译  Ctrl+Enter";
-        settings = ActionButton("设置", Sliders, delegate { Configure(false); });
+        settings = Theme.ActionButton("设置", Sliders, delegate { Configure(false); });
         settings.ToolTip = "翻译设置";
         settings.Margin = new Thickness(6,0,10,0);
         translate.IsEnabled = settings.IsEnabled = false;
-        DockAt(footer, translate, Dock.Right);
-        DockAt(footer, settings, Dock.Right);
-        DockAt(footer, dot, Dock.Left);
+        Theme.DockAt(footer, translate, Dock.Right);
+        Theme.DockAt(footer, settings, Dock.Right);
+        Theme.DockAt(footer, dot, Dock.Left);
         footer.Children.Add(status);
         progress.Margin = new Thickness(18,0,18,0);
-        DockAt(root, progress, Dock.Bottom);
+        Theme.DockAt(root, progress, Dock.Bottom);
         root.Children.Add(body);
         body.Margin = new Thickness(16,0,16,0);
         body.RowDefinitions.Add(new RowDefinition());
@@ -432,13 +360,7 @@ sealed class ScreenshotText : Window {
             current = new Translation();
             warning.Text = "无法读取原有配置，请重新填写。";
         }
-        bool fromPet = !(owner is ScreenshotText);
-        var dialog = new Window { Title = "翻译 API 设置", Owner = owner, Width = Math.Min(484, SystemParameters.WorkArea.Width),
-            MaxHeight = SystemParameters.WorkArea.Height, ShowInTaskbar = false, SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize, Topmost = owner.Topmost,
-            WindowStartupLocation = fromPet ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner };
-        var root = Frame(dialog);
-        var panel = new StackPanel { Margin = new Thickness(22,4,22,0) };
+        var panel = new StackPanel();
         var url = new TextBox { Text = current.Url };
         var model = new TextBox { Text = current.Model };
         var key = new PasswordBox { Password = current.Key };
@@ -460,15 +382,13 @@ sealed class ScreenshotText : Window {
             LineHeight = 21, Text = "翻译时只发送原文，服务商可能收费。\n密钥在本机加密保存，更换接口地址后需重新填写。" });
         panel.Children.Add(warning);
         url.TextChanged += delegate { key.Clear(); };
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0,14,22,20) };
-        DockAt(root, bar, Dock.Bottom);
-        root.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        var cancel = ActionButton("取消", null, dialog.Close);
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var dialog = Theme.Dialog(owner, "翻译 API 设置", 484, panel, bar, owner is ScreenshotText);
+        var cancel = Theme.ActionButton("取消", null, dialog.Close);
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0,0,14,0);
         bar.Children.Add(cancel);
-        var save = ActionButton(translateAfter ? "保存并翻译" : "保存设置", null, delegate {
+        var save = Theme.ActionButton(translateAfter ? "保存并翻译" : "保存设置", null, delegate {
             try {
                 var next = new Translation { Url = url.Text.Trim(), Key = key.Password.Trim(),
                     Target = target.Text.Trim(), Model = model.Text.Trim() };
@@ -485,7 +405,7 @@ sealed class ScreenshotText : Window {
     }
 
     void SetTranslateButton(string label, bool busy) {
-        translate.Content = Caption(busy ? Theme.Close : Theme.Translate, label);
+        translate.Content = Theme.Caption(busy ? Theme.Close : Theme.Translate, label);
         translate.ToolTip = busy ? "取消本次翻译" : "翻译  Ctrl+Enter";
         System.Windows.Automation.AutomationProperties.SetName(translate, label);
     }

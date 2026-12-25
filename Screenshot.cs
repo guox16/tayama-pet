@@ -20,7 +20,7 @@ sealed class ScreenshotTools {
     static extern int DwmFlush();
 
     readonly Window pet;
-    readonly List<Window> pins = new List<Window>();
+    readonly List<PinWindow> pins = new List<PinWindow>();
     readonly MenuItem[] items = new MenuItem[3];
     readonly Action[] actions;
     readonly bool[] active = new bool[3];
@@ -69,7 +69,9 @@ sealed class ScreenshotTools {
                     keys = saved;
                 }
             } catch (Exception ex) {
-                MessageBox.Show("已恢复默认快捷键。\n" + ex.Message, "读取快捷键失败");
+                string warning = "已恢复默认快捷键。\n" + ex.Message;
+                pet.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
+                    new Action(() => Theme.ShowMessage(pet, warning, "读取快捷键失败")));
             }
             Register(keys);
         };
@@ -117,35 +119,18 @@ sealed class ScreenshotTools {
     }
 
     void EditKeys() {
-        var panel = new StackPanel { Width = 336 };
-        var frame = Theme.Panel(panel, 16, 23);
-        frame.Margin = new Thickness(12);
-        var dialog = new Window {
-            Title = "快捷键设置", Owner = pet, WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            SizeToContent = SizeToContent.WidthAndHeight, Content = frame, ResizeMode = ResizeMode.NoResize,
-            WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
-            FontFamily = new FontFamily("Microsoft YaHei UI"), FontSize = 13, Foreground = Theme.Dark,
-            Topmost = true, ShowInTaskbar = false
-        };
-        var heading = new DockPanel { Margin = new Thickness(0,0,0,8), Background = Brushes.Transparent };
-        var dismiss = new Button { Content = Theme.Icon(Theme.Close), Style = Theme.Style("Action"),
-            Background = Brushes.Transparent, Width = 28, Height = 28, ToolTip = "关闭" };
-        dismiss.Click += delegate { dialog.Close(); };
-        DockPanel.SetDock(dismiss, Dock.Right);
-        heading.Children.Add(dismiss);
-        heading.Children.Add(new TextBlock { Text = "快捷键设置", FontSize = 18, FontWeight = FontWeights.SemiBold });
-        heading.MouseLeftButtonDown += delegate { dialog.DragMove(); };
-        panel.Children.Add(heading);
-        panel.Children.Add(new TextBlock { Text = "点击输入框，按下功能键或组合键。按 Esc 取消。", Foreground = Theme.Muted, FontSize = 12 });
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = "点击输入框，按下功能键或组合键。按 Esc 取消。",
+            Foreground = Theme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         var fields = new TextBox[keys.Length];
-        var status = new TextBlock { Foreground = Brushes.Firebrick, Margin = new Thickness(0,10,0,10),
-            TextWrapping = TextWrapping.Wrap, Width = 320 };
+        var status = new TextBlock { Foreground = Brushes.Firebrick, Margin = new Thickness(0,10,0,0),
+            FontSize = 13, TextWrapping = TextWrapping.Wrap };
         var unavailable = new List<string>();
         for (int i = 0; i < keys.Length; i++) {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,12,0,0) };
+            var row = new DockPanel { Margin = new Thickness(0,12,0,0) };
             row.Children.Add(new TextBlock { Text = (string)items[i].Header, Width = 136,
                 VerticalAlignment = VerticalAlignment.Center });
-            var field = fields[i] = new TextBox { Text = keys[i], IsReadOnly = true, Width = 200,
+            var field = fields[i] = new TextBox { Text = keys[i], IsReadOnly = true,
                 Style = Theme.Style("KeyField"), TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold };
             field.PreviewKeyDown += (s,e) => {
                 var key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -164,19 +149,16 @@ sealed class ScreenshotTools {
         if (unavailable.Count > 0)
             status.Text = string.Join("、", unavailable) + " 不可用，请更换快捷键或释放占用后重新保存。";
         panel.Children.Add(status);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var reset = new Button { Content = "恢复默认", Width = 80, Height = 34, Style = Theme.Style("Action"), Background = Brushes.Transparent };
-        var cancel = new Button { Content = "取消", IsCancel = true, Width = 74, Margin = new Thickness(96,0,8,0), Style = Theme.Style("Action") };
-        var save = new Button { Content = "保存", Width = 78, Style = Theme.Style("Action"), Background = Theme.Blue, Foreground = Brushes.White };
-        buttons.Children.Add(reset);
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        reset.Click += delegate {
+        var buttons = new DockPanel { LastChildFill = false };
+        var dialog = Theme.Dialog(pet, "快捷键设置", 380, panel, buttons);
+        var reset = Theme.ActionButton("恢复默认", null, delegate {
             for (int i = 0; i < fields.Length; i++) fields[i].Text = defaults[i];
             status.Text = "";
-        };
-        save.Click += delegate {
+        });
+        var cancel = Theme.ActionButton("取消", null, dialog.Close);
+        cancel.IsCancel = true;
+        cancel.Margin = new Thickness(0,0,14,0);
+        var save = Theme.ActionButton("保存", null, delegate {
             try {
                 var next = Array.ConvertAll(fields, field => field.Text);
                 Validate(next);
@@ -190,7 +172,10 @@ sealed class ScreenshotTools {
                 Unregister();
                 status.Text = ex.Message;
             }
-        };
+        }, true);
+        Theme.DockAt(buttons, reset, Dock.Left);
+        Theme.DockAt(buttons, save, Dock.Right);
+        Theme.DockAt(buttons, cancel, Dock.Right);
         // Let the editor receive even the currently registered key combinations.
         editing = true;
         Unregister();
@@ -224,7 +209,9 @@ sealed class ScreenshotTools {
                 DwmFlush();
             }
             var bounds = Forms.SystemInformation.VirtualScreen;
-            var targets = new SelectionMap(bounds,source.Handle);
+            var pictures = new Dictionary<IntPtr,Rect>();
+            foreach (var pin in pins) pictures[new WindowInteropHelper(pin).Handle] = pin.PictureBounds;
+            var targets = new SelectionMap(bounds, source.Handle, pictures);
             var screen = Snapshot(bounds);
             capture = new CaptureWindow(screen, Pin, items[1].InputGestureText, targets,
                 result == null ? (bool?)null : translate) { Owner = pet };
@@ -241,7 +228,7 @@ sealed class ScreenshotTools {
         } catch (Exception ex) {
             if (capture != null) capture.Close();
             if (result != null && !result.IsVisible && pet.IsLoaded) result.Show();
-            MessageBox.Show(pet, ex.Message, "无法截图");
+            Theme.ShowMessage(pet, ex.Message, "无法截图");
         }
     }
 
@@ -265,14 +252,14 @@ sealed class ScreenshotTools {
         try {
             var image = Clipboard.GetImage();
             if (image == null) {
-                MessageBox.Show(pet, "请先截图或复制一张图片。", "贴图");
+                Theme.ShowMessage(pet, "请先截图或复制一张图片。", "贴图");
                 return;
             }
             var mouse = Forms.Cursor.Position;
             var area = Forms.Screen.FromPoint(mouse).WorkingArea;
             Pin(image, Math.Max(area.Left, Math.Min(mouse.X, area.Right - image.PixelWidth)),
                 Math.Max(area.Top, Math.Min(mouse.Y, area.Bottom - image.PixelHeight)));
-        } catch (Exception ex) { MessageBox.Show(pet, ex.Message, "无法贴图"); }
+        } catch (Exception ex) { Theme.ShowMessage(pet, ex.Message, "无法贴图"); }
     }
 
     // Screen captures use pixels. WPF positions and sizes use device-independent units.
@@ -286,16 +273,7 @@ sealed class ScreenshotTools {
     }
 
     void Pin(BitmapSource image, int x, int y) {
-        var pin = new Window {
-            Owner = pet, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
-            Topmost = true, ShowInTaskbar = false, Title = "贴图", Cursor = Cursors.SizeAll,
-            Content = new Image { Source = image, Stretch = Stretch.Fill }
-        };
-        pin.MouseLeftButtonDown += (s,e) => {
-            if (e.ClickCount == 2) pin.Close();
-            else if (e.LeftButton == MouseButtonState.Pressed) pin.DragMove();
-        };
-        pin.KeyDown += (s,e) => { if (e.Key == Key.Escape) pin.Close(); };
+        var pin = new PinWindow(image) { Owner = pet };
         var close = new MenuItem { Header = "关闭这张贴图" };
         close.Click += delegate { pin.Close(); };
         var all = new MenuItem { Header = "关闭所有贴图" };
@@ -303,12 +281,165 @@ sealed class ScreenshotTools {
         pin.ContextMenu = new ContextMenu { Items = { close, all } };
         Theme.Menu(pin.ContextMenu, Theme.Close, Theme.Clear);
         pin.Closed += delegate { pins.Remove(pin); };
-        Place(pin, image, x, y);
+        pin.ShowAt(x, y);
         pins.Add(pin);
     }
 
     void ClosePins() {
         foreach (var pin in pins.ToArray()) pin.Close();
+    }
+}
+
+sealed class PinWindow : Window {
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+    const uint NoZOrder = 0x0004, NoActivate = 0x0010;
+    const int MaxSide = 8192;
+    const int ShadowMargin = 16;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MinMaxInfo {
+        public Drawing.Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize;
+    }
+
+    readonly int imageWidth, imageHeight;
+    readonly double minZoom, maxZoom;
+    readonly Grid picture = new Grid { Margin = new Thickness(ShadowMargin) };
+    int insetX, insetY;
+    IntPtr handle;
+    double zoom, startZoom;
+    Point startMouse, fixedPoint;
+    Vector dragAxis, fixedFraction;
+
+    public PinWindow(BitmapSource image) {
+        imageWidth = image.PixelWidth;
+        imageHeight = image.PixelHeight;
+        int longest = Math.Max(imageWidth, imageHeight);
+        minZoom = Math.Min(1, 32.0 / longest);
+        maxZoom = Math.Max(1, (double)MaxSide / longest);
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        UseLayoutRounding = true;
+        Topmost = true;
+        ShowInTaskbar = false;
+        Title = "贴图";
+        Cursor = Cursors.SizeAll;
+        // Only the backing layer casts a shadow, leaving the image pixels sharp.
+        var shadow = new System.Windows.Media.Effects.DropShadowEffect {
+            BlurRadius = 14, ShadowDepth = 2, Direction = 270, Opacity = .26
+        };
+        Activated += delegate { shadow.Color = Theme.Blue.Color; shadow.Opacity = .42; };
+        Deactivated += delegate { shadow.Color = Colors.Black; shadow.Opacity = .26; };
+        picture.Children.Add(new Border {
+            Background = Brushes.White, IsHitTestVisible = false, Effect = shadow
+        });
+        picture.Children.Add(new Image { Source = image, Stretch = Stretch.Fill });
+        Content = picture;
+        MouseWheel += (s,e) => {
+            e.Handled = true;
+            if (IsMouseCaptured) return;
+            var p = e.GetPosition(picture);
+            ZoomAt(zoom * Math.Pow(1.1, e.Delta / 120.0), picture.PointToScreen(p),
+                new Vector(p.X / picture.ActualWidth, p.Y / picture.ActualHeight));
+        };
+        MouseLeftButtonDown += (s,e) => {
+            if (e.ClickCount == 2) { Close(); return; }
+            if (e.LeftButton != MouseButtonState.Pressed) return;
+            var p = e.GetPosition(picture);
+            var grip = Grip(p);
+            if (grip == new Vector()) { DragMove(); return; }
+            BeginResize(p, grip);
+            CaptureMouse();
+        };
+        MouseMove += (s,e) => {
+            var p = e.GetPosition(picture);
+            if (!IsMouseCaptured) Cursor = GripCursor(Grip(p));
+            else if (e.LeftButton == MouseButtonState.Pressed) ResizeTo(picture.PointToScreen(p));
+            else ReleaseMouseCapture();
+        };
+        MouseLeftButtonUp += delegate { if (IsMouseCaptured) ReleaseMouseCapture(); };
+        KeyDown += (s,e) => { if (e.Key == Key.Escape) Close(); };
+    }
+
+    public Rect PictureBounds {
+        get {
+            return new Rect(picture.PointToScreen(new Point()),
+                            picture.PointToScreen(new Point(picture.ActualWidth, picture.ActualHeight)));
+        }
+    }
+
+    public void ShowAt(int x, int y) {
+        // Install the size limits before positioning even the first frame of a large image.
+        handle = new WindowInteropHelper(this).EnsureHandle();
+        var source = HwndSource.FromHwnd(handle);
+        var scale = source.CompositionTarget.TransformToDevice;
+        insetX = (int)Math.Round(ShadowMargin * scale.M11);
+        insetY = (int)Math.Round(ShadowMargin * scale.M22);
+        source.AddHook(WindowMessage);
+        ZoomAt(1, new Point(x, y), new Vector());
+        Show();
+    }
+
+    // Let both Windows and WPF use the same limit. The desktop's default tracking
+    // limits would otherwise clamp only one dimension when zooming past a screen edge.
+    IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) {
+        if (message == 0x0024) { // WM_GETMINMAXINFO
+            var limits = (MinMaxInfo)Marshal.PtrToStructure(lParam, typeof(MinMaxInfo));
+            limits.MinTrackSize = new Drawing.Point(1 + 2 * insetX, 1 + 2 * insetY);
+            limits.MaxTrackSize = new Drawing.Point(Math.Max(MaxSide, imageWidth) + 2 * insetX,
+                                                    Math.Max(MaxSide, imageHeight) + 2 * insetY);
+            Marshal.StructureToPtr(limits, lParam, false);
+        } else if (message == 0x0084 && IsLoaded) { // WM_NCHITTEST
+            int pos = (int)lParam.ToInt64();
+            var p = picture.PointFromScreen(new Point((short)pos, pos >> 16));
+            if (p.X < 0 || p.Y < 0 || p.X >= picture.ActualWidth || p.Y >= picture.ActualHeight) {
+                handled = true;
+                return new IntPtr(-1); // HTTRANSPARENT outside the picture
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    Vector Grip(Point p) {
+        double x = Math.Min(7, picture.ActualWidth / 4), y = Math.Min(7, picture.ActualHeight / 4);
+        return new Vector(p.X < x ? -1 : p.X >= picture.ActualWidth - x ? 1 : 0,
+                          p.Y < y ? -1 : p.Y >= picture.ActualHeight - y ? 1 : 0);
+    }
+
+    static Cursor GripCursor(Vector grip) {
+        if (grip.X == 0) return grip.Y == 0 ? Cursors.SizeAll : Cursors.SizeNS;
+        if (grip.Y == 0) return Cursors.SizeWE;
+        return grip.X == grip.Y ? Cursors.SizeNWSE : Cursors.SizeNESW;
+    }
+
+    void BeginResize(Point p, Vector grip) {
+        startMouse = picture.PointToScreen(p);
+        startZoom = zoom;
+        dragAxis = new Vector(grip.X * imageWidth, grip.Y * imageHeight);
+        // Keep the opposite corner (or the opposite edge's midpoint) stationary.
+        fixedFraction = new Vector((1 - grip.X) / 2, (1 - grip.Y) / 2);
+        fixedPoint = picture.PointToScreen(new Point(fixedFraction.X * picture.ActualWidth, fixedFraction.Y * picture.ActualHeight));
+    }
+
+    void ResizeTo(Point mouse) {
+        // Project the movement onto the original diagonal or edge normal.
+        var delta = mouse - startMouse;
+        ZoomAt(startZoom + (delta * dragAxis) / dragAxis.LengthSquared, fixedPoint, fixedFraction);
+    }
+
+    // Move and resize together in device pixels, always deriving both sides from the source.
+    void ZoomAt(double value, Point anchor, Vector fraction) {
+        value = Math.Max(minZoom, Math.Min(maxZoom, value));
+        if (value == zoom) return;
+        int width = Math.Max(1, (int)Math.Round(imageWidth * value));
+        int height = Math.Max(1, (int)Math.Round(imageHeight * value));
+        int x = (int)Math.Round(anchor.X - fraction.X * width);
+        int y = (int)Math.Round(anchor.Y - fraction.Y * height);
+        if (SetWindowPos(handle, IntPtr.Zero, x - insetX, y - insetY, width + 2 * insetX, height + 2 * insetY,
+                         NoZOrder | NoActivate))
+            zoom = value;
     }
 }
 
@@ -791,7 +922,7 @@ sealed partial class CaptureWindow : Window {
             encoder.Frames.Add(BitmapFrame.Create(marks.Export(screen, Pixels(hole.Rect, RenderSize, screen))));
             using (var stream = dialog.OpenFile()) encoder.Save(stream);
             Close();
-        } catch (Exception ex) { MessageBox.Show(this, ex.Message, "保存失败"); }
+        } catch (Exception ex) { Theme.ShowMessage(this, ex.Message, "保存失败"); }
     }
 
     internal static Int32Rect Pixels(Rect rect, Size size, BitmapSource image) {
@@ -808,11 +939,12 @@ sealed partial class CaptureWindow : Window {
         if (bounds.Width < 1 || bounds.Height < 1) return;
         var origin = PointToScreen(new Point());
         var crop = marks.Export(screen, bounds);
+        var owner = Owner;
         Close();
         if (asPin) pin(crop, (int)origin.X + bounds.X, (int)origin.Y + bounds.Y);
         else {
             try { Clipboard.SetImage(crop); }
-            catch (ExternalException ex) { MessageBox.Show(ex.Message, "复制截图失败"); }
+            catch (ExternalException ex) { Theme.ShowMessage(owner, ex.Message, "复制截图失败"); }
         }
     }
 }

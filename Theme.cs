@@ -7,8 +7,9 @@ using System.Windows.Shapes;
 
 static class Theme {
     static readonly ResourceDictionary styles;
+    static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(245,248,252));
     public static readonly BitmapFrame AppIcon;
-    public static readonly Brush Blue = new SolidColorBrush(Color.FromRgb(8,120,243));
+    public static readonly SolidColorBrush Blue = new SolidColorBrush(Color.FromRgb(8,120,243));
     public static readonly Brush Dark = new SolidColorBrush(Color.FromArgb(230,16,22,32));
     public static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(93,108,130));
 
@@ -68,6 +69,106 @@ static class Theme {
                 item.Icon = Icon(icons[i++]);
             }
         }
+    }
+
+    public static void DockAt(DockPanel panel, UIElement child, Dock edge) {
+        DockPanel.SetDock(child, edge);
+        panel.Children.Add(child);
+    }
+
+    public static StackPanel Caption(string icon, string text) {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        if (icon != null) row.Children.Add(Icon(icon, 16));
+        if (text != null) row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(icon == null ? 0 : 6,0,0,0) });
+        return row;
+    }
+
+    public static Button ActionButton(string title, string icon, Action action, bool primary = false) {
+        var button = new Button { Content = Caption(icon, title),
+            Style = Style(primary ? "PrimaryAction" : "TextAction") };
+        button.Click += delegate { action(); };
+        System.Windows.Automation.AutomationProperties.SetName(button, title ?? "关闭");
+        return button;
+    }
+
+    public static DockPanel Frame(Window window, Button headerAction = null) {
+        window.Icon = AppIcon;
+        window.FontFamily = new FontFamily("Microsoft YaHei UI");
+        window.FontSize = 14;
+        window.Background = Surface;
+        window.Foreground = Dark;
+        window.UseLayoutRounding = true;
+        window.WindowStyle = WindowStyle.None;
+        System.Windows.Shell.WindowChrome.SetWindowChrome(window, new System.Windows.Shell.WindowChrome {
+            CaptionHeight = 46, GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false,
+            ResizeBorderThickness = new Thickness(window.ResizeMode == ResizeMode.NoResize ? 0 : 6)
+        });
+        var root = new DockPanel { Background = Surface };
+        window.Content = root;
+        var header = new DockPanel { Height = 52, Margin = new Thickness(20,0,10,0) };
+        DockAt(root, header, Dock.Top);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions, true);
+        DockAt(header, actions, Dock.Right);
+        if (headerAction != null) actions.Children.Add(headerAction);
+        if (window.ResizeMode != ResizeMode.NoResize) {
+            var minimize = ActionButton(null, "M4,12 H20", delegate { window.WindowState = WindowState.Minimized; });
+            minimize.ToolTip = "最小化";
+            System.Windows.Automation.AutomationProperties.SetName(minimize, "最小化");
+            actions.Children.Add(minimize);
+            var wide = ActionButton(null, "M4,4 H20 V20 H4 Z", delegate {
+                window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            });
+            wide.ToolTip = "最大化 / 还原";
+            System.Windows.Automation.AutomationProperties.SetName(wide, "最大化或还原");
+            window.StateChanged += delegate {
+                wide.Content = Caption(window.WindowState == WindowState.Maximized ? Copy : "M4,4 H20 V20 H4 Z", null);
+            };
+            actions.Children.Add(wide);
+        }
+        var close = ActionButton(null, Close, window.Close);
+        close.ToolTip = "关闭  Esc";
+        actions.Children.Add(close);
+        var badge = new Image { Source = AppIcon, Width = 28, Height = 28 };
+        RenderOptions.SetBitmapScalingMode(badge, BitmapScalingMode.HighQuality);
+        DockAt(header, badge, Dock.Left);
+        var title = new TextBlock { FontSize = 16, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis };
+        title.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = window });
+        title.Margin = new Thickness(9,0,0,0);
+        title.FontWeight = FontWeights.SemiBold;
+        title.Foreground = Dark;
+        header.Children.Add(title);
+        return root;
+    }
+
+    public static Window Dialog(Window owner, string title, double width, FrameworkElement body,
+                                FrameworkElement actions, bool centerOwner = false) {
+        var dialog = new Window {
+            Title = title, Owner = owner, Width = Math.Min(width, SystemParameters.WorkArea.Width),
+            MaxHeight = SystemParameters.WorkArea.Height, SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = owner == null || owner.Topmost,
+            WindowStartupLocation = centerOwner ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+        };
+        var root = Frame(dialog);
+        actions.Margin = new Thickness(22,14,22,20);
+        DockAt(root, actions, Dock.Bottom);
+        body.Margin = new Thickness(22,4,22,0);
+        root.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        return dialog;
+    }
+
+    public static void ShowMessage(Window owner, string message, string title) {
+        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, LineHeight = 23,
+            Padding = new Thickness(0,4,0,8) };
+        var ok = new Button { Content = "确定", IsDefault = true, IsCancel = true, Style = Style("PrimaryAction"),
+            HorizontalAlignment = HorizontalAlignment.Right };
+        var dialog = Dialog(owner, title, 352, body, ok);
+        dialog.MaxHeight = Math.Min(dialog.MaxHeight, 420);
+        ok.Click += delegate { dialog.Close(); };
+        dialog.Loaded += delegate { ok.Focus(); };
+        dialog.ShowDialog();
     }
 
     public static Border Panel(UIElement child, int radius, int padding) {
