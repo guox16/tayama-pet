@@ -158,21 +158,4 @@
       </Trigger>
     </Style.Triggers>
   </Style>
-  <Style x:Key="KeyField" TargetType="TextBox">
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="TextBox">
-          <Border x:Name="frame" BorderBrush="#DFE5ED" BorderThickness="1" Background="#F5F7FA" CornerRadius="8" Padding="6,8">
-            <ScrollViewer x:Name="PART_ContentHost"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="frame" Property="Background" Value="#EBF5FF"/>
-              <Setter TargetName="frame" Property="BorderBrush" Value="#1278F3"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
 </ResourceDictionary>

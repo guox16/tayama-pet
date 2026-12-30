@@ -46,6 +46,7 @@ static class Theme {
     public const string Exit = "M10,3 H4 V21 H10 M9,12 H22 M17,7 L22,12 17,17";
     public const string Capture = "M8,3 H3 V8 M16,3 H21 V8 M21,16 V21 H16 M8,21 H3 V16 M7,7 H17 V17 H7 Z";
     public const string Clear = "M3,16 V3 H16 M7,7 H21 V21 H7 Z M11,11 L17,17 M17,11 L11,17";
+    public const string Settings = "M3,7 H8 M14,7 H21 M3,17 H12 M18,17 H21 M8,7 A3,3 0 1 1 14,7 A3,3 0 1 1 8,7 M12,17 A3,3 0 1 1 18,17 A3,3 0 1 1 12,17";
     public const string Keys = "M2,5 H22 V19 H2 Z M6,9 H6.3 M10,9 H10.3 M14,9 H14.3 M18,9 H18.3 M7,14 H17";
 
     public static Viewbox Icon(string data, int size = 17) {

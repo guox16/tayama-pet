@@ -13,7 +13,7 @@ using System.Windows.Threading;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
-sealed class ScreenshotTools {
+sealed partial class ScreenshotTools {
     [DllImport("user32.dll")]
     static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, int key);
     [DllImport("user32.dll")]
@@ -36,7 +36,7 @@ sealed class ScreenshotTools {
     string[] keys = defaults;
     CaptureWindow capture;
     HwndSource source;
-    bool editing;
+    Window settingsDialog;
 
     public ScreenshotTools(Window owner, Action<string> trayStatus) {
         pet = owner;
@@ -56,19 +56,12 @@ sealed class ScreenshotTools {
                 };
                 pet.ContextMenu.Items.Insert(index++, item);
             }
-            var settings = new MenuItem { Header = "快捷键设置…" };
-            settings.Click += delegate { EditKeys(); };
+            var settings = new MenuItem { Header = "设置…" };
+            settings.Click += delegate { ShowSettings(pet); };
             pet.ContextMenu.Items.Insert(index++, settings);
-            var translation = new MenuItem { Header = "提取文字与翻译设置…" };
-            translation.Click += delegate {
-                editing = true;
-                try { ScreenshotText.ConfigureSettings(pet); }
-                finally { editing = false; }
-            };
-            pet.ContextMenu.Items.Insert(index++, translation);
             pet.ContextMenu.Items.Insert(index, new Separator());
             Theme.Menu(pet.ContextMenu, Theme.Swap, Theme.Smoke, Theme.Pause, Theme.Capture, Theme.Pin, Theme.Clear,
-                Theme.Keys, Theme.Translate, Theme.Exit);
+                Theme.Settings, Theme.Exit);
             try {
                 if (System.IO.File.Exists(config)) {
                     var saved = System.IO.File.ReadAllLines(config);
@@ -126,76 +119,8 @@ sealed class ScreenshotTools {
         }
     }
 
-    void EditKeys() {
-        var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "点击输入框，按下功能键或组合键。按 Esc 取消。",
-            Foreground = Theme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
-        var fields = new TextBox[keys.Length];
-        var status = new TextBlock { Foreground = Brushes.Firebrick, Margin = new Thickness(0,10,0,0),
-            FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        var unavailable = new List<string>();
-        for (int i = 0; i < keys.Length; i++) {
-            var row = new DockPanel { Margin = new Thickness(0,12,0,0) };
-            row.Children.Add(new TextBlock { Text = (string)items[i].Header, Width = 136,
-                VerticalAlignment = VerticalAlignment.Center });
-            var field = fields[i] = new TextBox { Text = keys[i], IsReadOnly = true,
-                Style = Theme.Style("KeyField"), TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold };
-            field.PreviewKeyDown += (s,e) => {
-                var key = e.Key == Key.System ? e.SystemKey : e.Key;
-                if (key == Key.Escape || key == Key.Tab) return;
-                e.Handled = true;
-                if (key >= Key.LeftShift && key <= Key.RightAlt || key == Key.LWin || key == Key.RWin) return;
-                try {
-                    field.Text = converter.ConvertToInvariantString(new KeyGesture(key, Keyboard.Modifiers));
-                    status.Text = "";
-                } catch (NotSupportedException) { status.Text = "请使用功能键，或搭配 Ctrl、Alt 等修饰键。"; }
-            };
-            row.Children.Add(field);
-            panel.Children.Add(row);
-            if (!active[i]) unavailable.Add(keys[i]);
-        }
-        if (unavailable.Count > 0)
-            status.Text = string.Join("、", unavailable) + " 不可用，请更换快捷键或释放占用后重新保存。";
-        panel.Children.Add(status);
-        var buttons = new DockPanel { LastChildFill = false };
-        var dialog = Theme.Dialog(pet, "快捷键设置", 380, panel, buttons);
-        var reset = Theme.ActionButton("恢复默认", null, delegate {
-            for (int i = 0; i < fields.Length; i++) fields[i].Text = defaults[i];
-            status.Text = "";
-        });
-        var cancel = Theme.ActionButton("取消", null, dialog.Close);
-        cancel.IsCancel = true;
-        cancel.Margin = new Thickness(0,0,14,0);
-        var save = Theme.ActionButton("保存", null, delegate {
-            try {
-                var next = Array.ConvertAll(fields, field => field.Text);
-                Validate(next);
-                string conflict = Register(next);
-                if (conflict != null) throw new InvalidOperationException(conflict + " 已被占用或系统不支持，请换一个。");
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(config));
-                System.IO.File.WriteAllLines(config, next);
-                keys = next;
-                dialog.DialogResult = true;
-            } catch (Exception ex) {
-                Unregister();
-                status.Text = ex.Message;
-            }
-        }, true);
-        Theme.DockAt(buttons, reset, Dock.Left);
-        Theme.DockAt(buttons, save, Dock.Right);
-        Theme.DockAt(buttons, cancel, Dock.Right);
-        // Let the editor receive even the currently registered key combinations.
-        editing = true;
-        Unregister();
-        try { dialog.ShowDialog(); }
-        finally {
-            editing = false;
-            if (dialog.DialogResult != true) Register(keys);
-        }
-    }
-
     IntPtr HandleMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
-        if (msg == 0x0312 && !editing) {
+        if (msg == 0x0312 && settingsDialog == null) {
             int i = wParam.ToInt32() - 100;
             if (i >= 0 && i < actions.Length && active[i]) {
                 handled = true;
@@ -209,7 +134,7 @@ sealed class ScreenshotTools {
         StartCapture(null, false);
     }
 
-    void StartCapture(ScreenshotText result, bool translate) {
+    public void StartCapture(ScreenshotText result, bool translate) {
         if (capture != null) { capture.Activate(); return; }
         try {
             if (result != null) {
@@ -245,7 +170,7 @@ sealed class ScreenshotTools {
         if (copyRequest != null) copyRequest.Cancel();
         if (translate || !OcrOptions.AutoCopy) {
             if (copyRequest != null) trayStatus("已取消上一次提取");
-            ScreenshotText.ShowResult(pet, image, translate, StartCapture);
+            ScreenshotText.ShowResult(pet, image, translate, this);
             return;
         }
 
